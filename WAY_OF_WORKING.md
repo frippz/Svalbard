@@ -181,4 +181,5 @@ are not obvious from a name:
 This workflow was adapted from the developer's FrontPac Intelligence project,
 which adopted it from
 [livingit-intelligence](https://github.com/LivingIT/livingit-intelligence);
-the Swift and Xcode tooling from the developer's Headroom project.
+the Swift and Xcode tooling from the developer's Headroom project. What was adopted, changed and omitted, and why, is in
+[the provenance doc](docs/agents/provenance.md).
