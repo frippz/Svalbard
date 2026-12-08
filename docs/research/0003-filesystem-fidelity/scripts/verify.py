@@ -38,10 +38,6 @@ def entries(top):
     return sorted(out)
 
 
-def show(rel):
-    return os.fsdecode(rel)
-
-
 class Tree:
     def __init__(self, top):
         self.top = os.fsencode(top)
@@ -80,6 +76,10 @@ class Tree:
         return {n: fsmeta.getxattr(p, n) for n in fsmeta.listxattr(p) if n not in SYSTEM_XATTRS}
 
     def sha(self, rel):
+        """Contents of a regular file; anything else, such as a symlink
+        restored in its place, yields its type instead of its target's."""
+        if not stat.S_ISREG(self.lstat(rel).st_mode):
+            return f"type {stat.S_IFMT(self.lstat(rel).st_mode):o}"
         with open(self.path(rel), "rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
 
@@ -89,15 +89,15 @@ def compare(src, dst, items, value, fmt=repr):
     lost, altered = [], []
     for rel in items:
         if dst.lstat(rel) is None:
-            lost.append(f"{show(rel)}: missing")
+            lost.append(f"{os.fsdecode(rel)}: missing")
             continue
         a, b = value(src, rel), value(dst, rel)
         if a == b:
             continue
         if b is None:
-            lost.append(f"{show(rel)}: absent")
+            lost.append(f"{os.fsdecode(rel)}: absent")
         else:
-            altered.append(f"{show(rel)}: {fmt(a)} -> {fmt(b)}")
+            altered.append(f"{os.fsdecode(rel)}: {fmt(a)} -> {fmt(b)}")
     return status(len(items), lost, altered)
 
 
@@ -118,17 +118,17 @@ def codesign_ok(tree, rel):
 
 
 def rows(src, dst):
-    all_ = entries(src.top)
-    files = [r for r in all_ if stat.S_ISREG(src.lstat(r).st_mode)]
-    dirs = [r for r in all_ if stat.S_ISDIR(src.lstat(r).st_mode)]
-    links = [r for r in all_ if stat.S_ISLNK(src.lstat(r).st_mode)]
+    every = entries(src.top)
+    files = [r for r in every if stat.S_ISREG(src.lstat(r).st_mode)]
+    dirs = [r for r in every if stat.S_ISDIR(src.lstat(r).st_mode)]
+    links = [r for r in every if stat.S_ISLNK(src.lstat(r).st_mode)]
     not_links = files + dirs
 
     def kind(t, r):
         st = t.lstat(r)
         return stat.S_IFMT(st.st_mode) if st else None
 
-    yield "Entries present, by type", compare(src, dst, all_, kind)
+    yield "Entries present, by type", compare(src, dst, every, kind)
 
     # Unicode: a restored name that exists only in another normalization
     # form is altered, not lost.
@@ -143,7 +143,7 @@ def rows(src, dst):
         other = [n for n in names if unicodedata.normalize("NFC", os.fsdecode(n))
                  == unicodedata.normalize("NFC", name)]
         (altered if other else lost).append(
-            f"{show(rel)} ({ascii(name)}) -> {ascii(os.fsdecode(other[0])) if other else 'missing'}")
+            f"{os.fsdecode(rel)} ({ascii(name)}) -> {ascii(os.fsdecode(other[0])) if other else 'missing'}")
     yield "Unicode names, NFC and NFD (bytes)", status(len(uni), lost, altered)
 
     case = [r for r in files if r.startswith(b"case/")]
@@ -152,20 +152,20 @@ def rows(src, dst):
 
     yield "File contents", compare(src, dst, files, lambda t, r: t.sha(r), lambda v: v[:12])
 
-    with_xattrs = [r for r in all_ if src.xattrs(r)]
+    with_xattrs = [r for r in every if src.xattrs(r)]
     yield "Extended attributes (all but system-set)", compare(
         src, dst, with_xattrs, lambda t, r: t.xattrs(r) or None,
         lambda v: {k: len(x) for k, x in v.items()} if v else v)
 
     def one_xattr(name):
-        items = [r for r in all_ if src.xattr(r, name) is not None]
+        items = [r for r in every if src.xattr(r, name) is not None]
         return compare(src, dst, items, lambda t, r: t.xattr(r, name),
                        lambda v: f"{len(v)} bytes" if v is not None else v)
 
     def fork(t, r):
         try:
             with open(t.path(r) + b"/..namedfork/rsrc", "rb") as f:
-                return hashlib.sha256(f.read()).hexdigest() or None
+                return hashlib.sha256(f.read()).hexdigest()
         except OSError:
             return None
 
@@ -209,15 +209,17 @@ def rows(src, dst):
         if st.st_nlink > 1:
             groups.setdefault(st.st_ino, []).append(r)
     linked = [g for g in groups.values() if len(g) > 1]
-    broken = []
+    broken, missing = [], []
     for g in linked:
         inodes = {dst.lstat(r).st_ino if dst.lstat(r) else None for r in g}
-        if len(inodes) != 1 or None in inodes:
-            broken.append(f"{', '.join(map(show, g))}: {len(inodes - {None})} inodes")
-    yield "Hard links (one inode)", status(len(linked), [], broken)
+        if None in inodes:
+            missing.append(f"{', '.join(map(os.fsdecode, g))}: a name is missing")
+        elif len(inodes) != 1:
+            broken.append(f"{', '.join(map(os.fsdecode, g))}: {len(inodes - {None})} inodes")
+    yield "Hard links (one inode)", status(len(linked), missing, broken)
 
     yield "Ownership (uid:gid)", compare(
-        src, dst, all_, lambda t, r: f"{t.lstat(r).st_uid}:{t.lstat(r).st_gid}", str)
+        src, dst, every, lambda t, r: f"{t.lstat(r).st_uid}:{t.lstat(r).st_gid}", str)
 
     def mtime(t, r):
         return t.lstat(r).st_mtime_ns
@@ -237,7 +239,7 @@ def rows(src, dst):
     yield "Creation (birth) time, files and dirs (µs)", compare(src, dst, not_links, birth, us)
     yield "Creation (birth) time, symlinks (µs)", compare(src, dst, links, birth, us)
 
-    flagged = [r for r in all_ if src.lstat(r).st_flags]
+    flagged = [r for r in every if src.lstat(r).st_flags]
     yield "BSD flags (hidden)", compare(src, dst, flagged, lambda t, r: t.lstat(r).st_flags or None, hex)
 
     sparse = [r for r in files if r.startswith(b"sparse/")]
@@ -248,9 +250,9 @@ def rows(src, dst):
         return "sparse" if st.st_blocks * 512 < st.st_size // 2 else f"{st.st_blocks * 512} bytes allocated"
     yield "Sparse file stays sparse", compare(src, dst, sparse, alloc, str)
 
-    with_prov = [r for r in all_ if dst.lstat(r) and dst.xattr(r, "com.apple.provenance") is not None]
+    with_prov = [r for r in every if dst.lstat(r) and dst.xattr(r, "com.apple.provenance") is not None]
     yield "com.apple.provenance (set by macOS)", (
-        "info", len(all_), f"present on {len(with_prov)} of {len(all_)} restored entries")
+        "info", len(every), f"present on {len(with_prov)} of {len(every)} restored entries")
 
     yield "Dataless file (iCloud placeholder)", ("not tested", 0, "see the findings document")
 

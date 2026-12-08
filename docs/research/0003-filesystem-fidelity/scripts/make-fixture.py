@@ -19,6 +19,7 @@ out of experiments. The findings document records this.
 
 import os
 import plistlib
+import stat
 import subprocess
 import sys
 import unicodedata
@@ -64,8 +65,8 @@ def main(dest):
     os.mkdir("xattr/dir-with-xattr")
     fsmeta.setxattr("xattr/dir-with-xattr", "org.svalbard.dir", b"on a directory")
 
-    # A resource fork larger than 64 KiB, beyond the size some tools cap
-    # extended attributes at, written through the named-fork path. Finder
+    # A resource fork larger than 64 KiB, so a reader that takes it in
+    # fixed-size pieces shows, written through the named-fork path. Finder
     # info carries a type and creator code.
     os.mkdir("rsrc")
     write("rsrc/forked.txt", b"data fork\n")
@@ -142,7 +143,8 @@ def main(dest):
         f.write(b"end of sparse file\n")
 
     # Unicode names in NFC and NFD in separate directories, because APFS
-    # treats the two forms of a name as the same name in one directory.
+    # treats the two forms of a name as the same name in one directory, as
+    # the findings document records.
     for form in ("NFC", "NFD"):
         os.makedirs(f"unicode/{form}")
         for name in ("café.txt", "Ångström.txt", "日本語のファイル.txt", "🧊 ice.txt"):
@@ -183,7 +185,7 @@ def main(dest):
     run("/usr/bin/codesign", "--sign", "-", "--force", "signed-script/tool.sh")
 
     # Flags and times last: creating entries changes directory mtimes.
-    os.chflags("flags/hidden.txt", os.lstat("flags/hidden.txt").st_flags | 0x8000)  # UF_HIDDEN
+    os.chflags("flags/hidden.txt", os.lstat("flags/hidden.txt").st_flags | stat.UF_HIDDEN)
     entries = sorted(set(walk(".")) - {"."}) + ["."]
     # Deepest first, so setting a child's times never touches a parent's after.
     entries.sort(key=lambda p: -p.count("/"))

@@ -1,12 +1,14 @@
 """macOS metadata calls that Python's standard library lacks on Darwin.
 
-os.listxattr and friends exist only on Linux, so extended attributes and
-ACLs go through libc with ctypes. Every call works on the link itself, never
+os.listxattr and friends are documented as Linux-only
+(https://docs.python.org/3/library/os.html#linux-extended-attributes), so
+extended attributes and ACLs go through libc with ctypes. Every call works on the link itself, never
 its target, so a symlink's own metadata is read and written.
 """
 
 import ctypes
 import ctypes.util
+import errno
 import os
 
 _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
@@ -53,7 +55,7 @@ def getxattr(path, name):
     p, n = os.fsencode(path), name.encode()
     size = _libc.getxattr(p, n, None, 0, 0, _XATTR_NOFOLLOW)
     if size < 0:
-        if ctypes.get_errno() == 93:  # ENOATTR
+        if ctypes.get_errno() == errno.ENOATTR:
             return None
         _fail(f"getxattr {name}", path)
     buf = ctypes.create_string_buffer(size)
@@ -72,7 +74,7 @@ def acl_text(path):
     """The extended ACL of path as text, or None when it has none."""
     acl = _libc.acl_get_link_np(os.fsencode(path), _ACL_TYPE_EXTENDED)
     if not acl:
-        if ctypes.get_errno() == 2:  # ENOENT: no ACL
+        if ctypes.get_errno() == errno.ENOENT:  # no ACL
             return None
         _fail("acl_get_link_np", path)
     try:

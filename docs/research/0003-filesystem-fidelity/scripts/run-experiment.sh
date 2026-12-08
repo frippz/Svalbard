@@ -58,7 +58,12 @@ scrub() {
 cleanup() {
   scrub
   if [ "${KEEP:-0}" = 1 ]; then echo "kept $root"; return; fi
-  [ -d "$vol" ] && mount | grep -qF " on $vol " && hdiutil detach -quiet -force "$vol"
+  # Deleting the root while the image is attached would recurse into the
+  # volume and orphan the image; keep everything and say so instead.
+  if [ -d "$vol" ] && mount | grep -qF " on $vol " && ! hdiutil detach -quiet -force "$vol"; then
+    echo "could not detach $vol; kept $root" >&2
+    return
+  fi
   if is_disposable "$root"; then
     find "$root" ! -type l -exec chmod -N {} + 2>/dev/null
     rm -rf "$root"
@@ -74,6 +79,7 @@ host=svalbard-test
 # --- helpers, as in 0001 ---------------------------------------------------
 
 engine=""
+failed=0
 n=0
 summary=""
 
@@ -93,6 +99,7 @@ step() {
   local start; start=$(date +%s)
   "$@" > "$base.out" 2> "$base.err"
   local rc=$?
+  [ $rc -eq 0 ] || failed=1
   printf '%02d\t%s\t%d\t%d\n' "$n" "$name" "$rc" "$(( $(date +%s) - start ))" >> "$summary"
   printf '  %-28s exit %d\n' "$name" "$rc"
   return $rc
@@ -137,12 +144,12 @@ run_control() {
   step identity verify "$src" "$src"
   # A second build must match the first in every row: the fixture is
   # reproducible.
-  "$python" -I "$scripts/make-fixture.py" "$vol/src-rebuilt" > /dev/null
-  step rebuilt-fixture verify "$src" "$vol/src-rebuilt"
-  ditto "$src" "$vol/restore/ditto"
-  step ditto verify "$src" "$vol/restore/ditto"
-  cp -R "$src" "$vol/restore/cp-R"
-  step cp-R verify "$src" "$vol/restore/cp-R"
+  step rebuild-fixture "$python" -I "$scripts/make-fixture.py" "$vol/src-rebuilt"
+  step verify-rebuilt-fixture verify "$src" "$vol/src-rebuilt"
+  step ditto ditto "$src" "$vol/restore/ditto"
+  step verify-ditto verify "$src" "$vol/restore/ditto"
+  step cp-R cp -R "$src" "$vol/restore/cp-R"
+  step verify-cp-R verify "$src" "$vol/restore/cp-R"
 }
 
 # restore_both NAME CS-CMD... -- DEFAULT-CMD...: the two restores and their
@@ -198,8 +205,9 @@ run_kopia() {
   step init "${k[@]}" repository create filesystem --path "$root/repo/kopia" \
     --cache-directory "$root/cache/kopia" --override-hostname "$host" --override-username tester
   step backup "${k[@]}" snapshot create "$src"
+  step snapshots "${k[@]}" snapshot list --json "$src"
   local id
-  id=$("${k[@]}" snapshot list --json "$src" | jq -r '.[-1].id')
+  id=$(jq -r '.[-1].id' "$(printf '%s/kopia/%02d-snapshots.out' "$results" "$n")")
   restore_both \
     "${k[@]}" snapshot restore --write-sparse-files "$id" "$vol/restore/kopia" -- \
     "${k[@]}" snapshot restore "$id" "$root/host/restore/kopia"
@@ -219,3 +227,5 @@ for t in "${targets[@]}"; do
     *) echo "unknown target: $t" >&2; exit 2 ;;
   esac
 done
+# Every step's exit code is in its summary.tsv; a failed one also fails the run.
+[ "$failed" = 0 ] || { echo "a step failed; see $results/*/summary.tsv" >&2; exit 1; }

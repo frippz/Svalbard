@@ -63,11 +63,13 @@ the network or an existing backup. The script then:
 
 1. Creates a 512 MiB case-sensitive APFS disk image in the temporary
    directory and attaches it with owners enabled, because a mounted image
-   ignores ownership by default and every ownership check would pass.
+   ignores ownership by default (`diskutil info` showed "Owners: Disabled"
+   while building the experiment; **Verified**) and every ownership check
+   would pass.
 2. Builds the fixture on it with [`make-fixture.py`](scripts/make-fixture.py).
 3. For each engine: creates a repository, backs the fixture up (rustic
-   also runs `check --read-data`) and restores it twice. The first restore goes to the case-sensitive image with the
-   engine's sparse-file option (`restic restore --sparse`,
+   also runs `check --read-data`) and restores it twice. The first restore
+   goes to the case-sensitive image with the engine's sparse-file option (`restic restore --sparse`,
    `rustic restore --sparse by-content`,
    `kopia snapshot restore --write-sparse-files`); the second goes to the
    default, case-insensitive APFS volume with default options.
@@ -76,9 +78,11 @@ the network or an existing backup. The script then:
    but different) or lost (absent), with the number of entries checked.
    A restored name counts only when a directory listing holds exactly its
    bytes, because APFS finds a name regardless of Unicode normalization,
-   and a default volume regardless of case. Times are compared at
-   nanosecond resolution, birth times at microseconds, the resolution
-   Python exposes.
+   and a default volume regardless of case (`lstat` of the NFD form found
+   a file created under its NFC name, and of `README.txt` a `readme.txt`;
+   **Verified**). Times are compared at nanosecond resolution, birth times
+   at microseconds: Python's `os.stat` has no nanosecond birth time on
+   macOS (**Verified**) and gives it as a float.
 5. Controls: compares the source with itself, with a second build of the
    fixture, with a `ditto` copy and with a `cp -R` copy, so a verifier bug
    cannot pass as an engine loss and the fixture is shown to be
@@ -99,11 +103,12 @@ modification times and a birth time in 2001, before every modification
 time; Finder's hidden flag; a 64 MiB sparse file with 32 KiB allocated;
 four names each in NFC and NFD; `readme.txt` and `README.txt`; an empty
 directory; an ad-hoc signed app bundle; and an ad-hoc signed script, whose
-signature macOS keeps in extended attributes.
+signature macOS keeps in extended attributes (it stopped verifying when
+kopia dropped them; **Verified**).
 
 Run on 2026-12-08 on an Apple silicon Mac with macOS 27.2.1 (26B131), with
-rustic v0.12.0, restic 0.20.0 (go1.27.4) and kopia 0.23.1 (`72ec08f`). A
-full run takes about 15 seconds.
+rustic v0.12.0, restic 0.20.0 (go1.27.4), kopia 0.23.1 (`72ec08f`) and
+Python 3.12.13. A full run takes about 15 seconds.
 
 ## Results
 
@@ -111,7 +116,7 @@ full run takes about 15 seconds.
 
 Each cell is the restore to the case-sensitive image with the sparse
 option. All restores exited 0 and printed no warning; no loss below was
-reported by any engine. **Verified** for every cell.
+reported by any engine. **Verified** for every tested cell.
 
 | Characteristic | rustic 0.12.0 | restic 0.20.0 | kopia 0.23.1 |
 | --- | --- | --- | --- |
@@ -133,7 +138,7 @@ reported by any engine. **Verified** for every cell.
 | Ownership (uid and gid) | preserved | preserved | preserved |
 | Modification time, files | preserved | preserved | preserved |
 | Modification time, directories | preserved | preserved | altered (23 of 27) |
-| Modification time, symlinks | preserved | altered: restore time | altered: rounded to µs |
+| Modification time, symlinks | preserved | altered: restore time | altered: rounded up to µs |
 | Creation (birth) time | altered: set to the mtime | altered: set to the mtime | altered: set to the mtime |
 | Finder's hidden flag | lost, unless Finder info carries it | lost, unless Finder info carries it | lost |
 | Sparse file stays sparse | preserved | preserved | preserved |
@@ -144,12 +149,15 @@ the same for all three engines:
 
 - `readme.txt` and `README.txt` restore to one file, with exit 0 and no
   warning: one name is lost, and the file that remains has the other's
-  contents. Which name survived varied between runs. **Verified**.
+  contents. Which name survived differs between engines in the recorded
+  run, and varied between rustic runs while the experiment was built.
+  **Verified**.
 - Without the sparse option the sparse file is written out in full,
   64 MiB allocated. **Verified**.
 
 The controls behaved as expected: the source compared with itself and with
-a second build of the fixture is preserved in every row, and `cp -R` loses or alters most metadata. `ditto`
+a second build of the fixture is preserved in every row, and `cp -R` loses
+or alters most metadata. `ditto`
 loses setuid, setgid, sticky, the `everyone` group, symlink times, birth
 times of directories and an inherited ACL entry, so it is not a perfect
 reference either. **Verified**.
@@ -201,7 +209,7 @@ reference either. **Verified**.
   name, type, mode, size, mtime, uid and gid only
   ([manifest.go](https://github.com/kopia/kopia/blob/72ec08fd8edb86c67ed27099bf1b955e1f308ffa/snapshot/manifest.go#L121-L131)).
   **Documented**. Its directory times came back as the time of one of the
-  directory's children, and its symlink times rounded to microseconds.
+  directory's children, and its symlink times rounded up to whole microseconds.
   **Unverified** cause.
 - **Case collisions** are a property of the target volume, not of the
   snapshot: all three restored both names to the case-sensitive image.
