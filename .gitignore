@@ -1,0 +1,21 @@
+# Per-user Xcode state
+xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Build output
+.build/
+.build-xcode/
+DerivedData/
+*.xcresult
+
+# Logs from scripts/check and the checks-runner agent
+test-results/
+
+# Local, per-developer settings, such as DEVELOPMENT_TEAM
+Local.xcconfig
+
+# Research experiment output; see docs/research/README.md
+docs/research/**/out/
+
+.DS_Store
+.mcp.json

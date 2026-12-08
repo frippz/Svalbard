@@ -1,0 +1,7 @@
+#include "Project.xcconfig"
+
+PRODUCT_NAME = SvalbardTests
+PRODUCT_BUNDLE_IDENTIFIER = se.frodlund.SvalbardTests
+// Hosted in the app, so the tests reach it with @testable import.
+TEST_HOST = $(BUILT_PRODUCTS_DIR)/Svalbard.app/Contents/MacOS/Svalbard
+BUNDLE_LOADER = $(TEST_HOST)

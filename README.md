@@ -1,3 +1,59 @@
 # Svalbard
 
-A native macOS backup application. Bootstrap in progress.
+A native macOS backup application, planned as a simpler alternative to Arq
+Backup. It is not affiliated with Arq Backup or the Svalbard Global Seed
+Vault.
+
+**Status:** a placeholder app. Nothing backs up yet. The current work is
+technical feasibility research, tracked in the
+[feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
+what Svalbard is meant to become is in the [product scope](docs/scope.md).
+
+## Development
+
+Requires macOS 26 and Xcode 26 or later. Open `Svalbard.xcodeproj`, or
+build from the command line with `scripts/check`. Build settings live in
+[`Config/`](Config/), as [CODING_STANDARDS.md](CODING_STANDARDS.md#technology-and-code)
+says.
+
+Changes reach `main` through pull requests from `agent/` branches; the
+workflow, for people and coding agents alike, is in [AGENTS.md](AGENTS.md)
+and the [way of working](WAY_OF_WORKING.md). Enable the Git hooks that
+enforce it once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Run the gate, which builds the app and runs the
+unit tests, or only the Markdown checks when only Markdown changed:
+
+```sh
+scripts/check          # the gate the pre-push hook requires
+scripts/check --ui     # also the UI tests; they take over the screen
+scripts/check --docs   # only the Markdown checks
+```
+
+The UI tests need macOS automation mode. Xcode asks to enable it the first
+time; from the command line it times out until it is enabled, which needs
+an administrator.
+
+Builds are ad-hoc signed; for a stable signing
+identity, which Full Disk Access and Keychain grants need, create a
+gitignored `Local.xcconfig`, as [Config/Project.xcconfig](Config/Project.xcconfig)
+says.
+
+## Documentation
+
+- [AGENTS.md](AGENTS.md): instructions and safety rules for coding agents.
+- [WAY_OF_WORKING.md](WAY_OF_WORKING.md): how work moves from idea to merge.
+- [CODING_STANDARDS.md](CODING_STANDARDS.md): how code and docs are written.
+- [GLOSSARY.md](GLOSSARY.md): domain terms.
+- [docs/adr/](docs/adr/): architecture decisions.
+- [docs/research/](docs/research/README.md): research findings.
+- [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md): labels,
+  contracts and dependencies in GitHub Issues.
+
+## License
+
+[MIT](LICENSE).
