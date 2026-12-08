@@ -6,11 +6,12 @@
 # Run from the repository root, after fetch-engines.sh:
 #   docs/research/0001-backup-engine-evaluation/scripts/run-experiment.sh [rustic|restic|kopia|hotcold ...]
 #
-# Safety: HOME points into the temporary directory and every engine
-# variable from the caller's environment is cleared, so no engine can pick up
-# a real configuration profile, cache, password or repository, and kopia
-# is kept out of the macOS Keychain. Nothing here
-# talks to the network. KEEP=1 keeps the temporary directory for inspection.
+# Safety: HOME points into the temporary directory, the engine and cloud
+# variables listed below are cleared and the script refuses to run when a
+# system-wide rustic profile exists, so no engine can pick up a real
+# configuration profile, cache, password or repository; kopia is kept out of
+# the macOS Keychain. Nothing here talks to the network. KEEP=1 keeps the
+# temporary directory for inspection.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,7 +21,10 @@ for tool in rustic restic kopia; do
   [ -x "$bin/$tool" ] || { echo "missing $bin/$tool; run fetch-engines.sh" >&2; exit 1; }
 done
 
-for var in $(env | cut -d= -f1 | grep -E '^(RESTIC_|RUSTIC_|KOPIA_|AWS_|B2_|AZURE_|GOOGLE_|RCLONE_)'); do
+# rustic merges /etc/rustic/rustic.toml, which HOME does not redirect; a
+# profile there could name a real hot repository or hooks.
+[ -e /etc/rustic ] && { echo "refusing to run: /etc/rustic exists" >&2; exit 1; }
+for var in $(env | cut -d= -f1 | grep -E '^(RESTIC_|RUSTIC_|KOPIA_|AWS_|B2_|AZURE_|GOOGLE_|RCLONE_|OS_|ST_|SWIFT_)'); do
   unset "$var"
 done
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/svalbard-0001.XXXXXX") || exit 1
@@ -33,9 +37,26 @@ is_disposable "$root" || { echo "unexpected temporary directory: $root" >&2; exi
 real_home=$HOME
 export HOME="$root/home"
 mkdir -p "$HOME" "$root/tmp"
-# rustic writes crash reports to TMPDIR; keep them in the disposable root.
+# rustic wrote its crash report to TMPDIR in an early run; keep such files in
+# the disposable root.
 export TMPDIR="$root/tmp"
+# The repository is public: replace the temporary path, user and host names
+# in recorded output, on every exit, before anyone copies it into a document.
+# perl's \Q...\E matches them as literal strings, not patterns.
+scrub() {
+  [ -d "$results" ] || return 0
+  find "$results" -type f -print0 | SCRUB_ROOT=$root SCRUB_TMP=$tmp SCRUB_HOME=$real_home \
+    SCRUB_HOST=$(hostname) SCRUB_SHORT=$(hostname -s) SCRUB_USER=$(id -un) xargs -0 perl -pi -e '
+      s/\Q$ENV{SCRUB_ROOT}\E/<root>/g; s/\Q$ENV{SCRUB_TMP}\E/<root>/g;
+      s/\Q$ENV{SCRUB_HOME}\E/<home>/g; s/\Q$ENV{SCRUB_HOST}\E/<host>/g;
+      s/\Q$ENV{SCRUB_SHORT}\E/<host>/g; s/\Q$ENV{SCRUB_USER}\E/<user>/g'
+}
 cleanup() {
+  # rustic's crash reports land in $TMPDIR; keep their cause with the results.
+  if [ -d "$results/hotcold" ]; then
+    grep -h '^cause' "$root"/tmp/report-*.toml > "$results/hotcold/crash-report-causes.txt" 2>/dev/null
+  fi
+  scrub
   if [ "${KEEP:-0}" = 1 ]; then echo "kept $root"
   elif is_disposable "$root"; then rm -rf "$root"; fi
 }
@@ -136,10 +157,11 @@ change_dataset() {
 }
 
 # interrupt_backup SIGNAL CMD...: starts a backup of $root/big, sends SIGNAL
-# after one second (a 1 GiB backup takes about three here) and prints the
-# backup's exit code. INT is Ctrl-C; TERM is what launchd and
-# Process.terminate() send; KILL cannot be handled. Whether the signal
-# arrived in time is shown by the snapshot listing the caller records next.
+# after one second (a 1 GiB backup takes about three here), prints the
+# backup's exit code and returns it. INT is Ctrl-C; TERM is the usual
+# polite stop for a child process (unverified for launchd and Foundation's
+# Process); KILL cannot be handled. Whether the signal arrived in time is
+# shown by the snapshot listing the caller records next.
 interrupt_backup() {
   local sig=$1; shift
   "$@" > "$root/interrupt.out" 2>&1 &
@@ -150,10 +172,12 @@ interrupt_backup() {
   local rc=$?
   tail -n 5 "$root/interrupt.out"
   echo "backup exit code after SIG$sig: $rc"
+  return "$rc"
 }
 
 # concurrent BACKUP_CMD -- OTHER_CMD...: runs a backup of $root/big and,
-# a second later, OTHER_CMD on the same repository; prints both exit codes.
+# a second later, OTHER_CMD on the same repository; prints both exit codes
+# and returns the first non-zero one.
 concurrent() {
   local backup=() other=()
   while [ "$1" != "--" ]; do backup+=("$1"); shift; done; shift
@@ -167,6 +191,15 @@ concurrent() {
   local backup_rc=$?
   echo "--- other command (exit $other_rc)"; tail -n 8 "$root/concurrent-other.out"
   echo "--- backup (exit $backup_rc)"; tail -n 3 "$root/concurrent-backup.out"
+  [ "$other_rc" -ne 0 ] && return "$other_rc"
+  return "$backup_rc"
+}
+
+# restic_on REPO CACHE CMD...: runs CMD with restic pointed at REPO. The
+# password goes through the environment, never a command line.
+restic_on() {
+  local repo=$1 cache=$2; shift 2
+  RESTIC_REPOSITORY=$repo RESTIC_PASSWORD=$password RESTIC_CACHE_DIR=$cache "$@"
 }
 
 # --- engines -------------------------------------------------------------
@@ -235,7 +268,7 @@ run_rustic() {
   rm -rf "$out"
   step restore-after-prune rustic restore "latest:$src" "$out"
   step verify-after-prune verify_restore "$src" "$out"
-  step restic-check-of-rustic-repo env RESTIC_REPOSITORY="$repo" RESTIC_PASSWORD="$password" RESTIC_CACHE_DIR="$root/cache/restic-x" restic check --read-data
+  step restic-check-of-rustic-repo restic_on "$repo" "$root/cache/restic-x" restic check --read-data
   step no-plaintext no_plaintext "$repo"
   for sig in INT TERM KILL; do
     step "interrupt-$sig" interrupt_backup "$sig" rustic backup --json --host "$host" "$root/big"
@@ -324,7 +357,7 @@ run_hotcold() {
   step restore-cold-frozen rustic restore "latest:$src" "$out"
   # The warm-up command stands in for an S3 RestoreObject request: it makes
   # only the packs rustic asks for readable, and logs which ones they were.
-  printf '#!/bin/sh\nf=%s/data/$(echo "$1" | cut -c1-2)/$1\nchmod u+r "$f" && echo "$1" >> %s/warmed.log\n' "$cold" "$root" > "$root/thaw.sh"
+  printf '#!/bin/sh\nf=%q/data/$(echo "$1" | cut -c1-2)/$1\nchmod u+r "$f" && echo "$1" >> %q/warmed.log\n' "$cold" "$root" > "$root/thaw.sh"
   chmod +x "$root/thaw.sh"
   rm -rf "$out"
   step restore-with-warm-up rustic restore --warm-up-command "$root/thaw.sh %id" "latest:$src" "$out"
@@ -335,11 +368,11 @@ run_hotcold() {
   # Disaster recovery without Svalbard or rustic: restic alone reads the
   # cold repository.
   rm -rf "$out"
-  step restic-snapshots-of-cold env RESTIC_REPOSITORY="$cold" RESTIC_PASSWORD="$password" RESTIC_CACHE_DIR="$root/cache/restic-hc" restic snapshots --json
-  step restic-check-of-cold env RESTIC_REPOSITORY="$cold" RESTIC_PASSWORD="$password" RESTIC_CACHE_DIR="$root/cache/restic-hc" restic check --read-data
-  step restic-restore-of-cold env RESTIC_REPOSITORY="$cold" RESTIC_PASSWORD="$password" RESTIC_CACHE_DIR="$root/cache/restic-hc" restic restore "latest:$src" --target "$out"
+  step restic-snapshots-of-cold restic_on "$cold" "$root/cache/restic-hc" restic snapshots --json
+  step restic-check-of-cold restic_on "$cold" "$root/cache/restic-hc" restic check --read-data
+  step restic-restore-of-cold restic_on "$cold" "$root/cache/restic-hc" restic restore "latest:$src" --target "$out"
   step verify-restic-restore-of-cold verify_restore "$src" "$out"
-  step rustic-hot-alone env RUSTIC_REPOSITORY="$hot" RUSTIC_PASSWORD="$password" RUSTIC_CACHE_DIR="$root/cache/hc-alone" rustic snapshots
+  step rustic-hot-alone env RUSTIC_REPOSITORY="$hot" RUSTIC_CACHE_DIR="$root/cache/hc-alone" rustic snapshots
   unset RUSTIC_REPOSITORY RUSTIC_PASSWORD RUSTIC_CACHE_DIR
 }
 
@@ -362,7 +395,7 @@ for t in "${targets[@]}"; do
   echo "== $t"
   # Each engine starts from the original dataset.
   rm -rf "$root/src" "$root/big" "$root/restore"
-  make_dataset
+  [ "$t" = footprint ] || make_dataset
   case $t in
     rustic) run_rustic ;; restic) run_restic ;; kopia) run_kopia ;;
     hotcold) run_hotcold ;; footprint) footprint ;;
@@ -370,9 +403,4 @@ for t in "${targets[@]}"; do
   esac
 done
 
-# The repository is public: replace the temporary path, user and host names
-# in recorded output before anyone copies it into a document.
-find "$results" -type f -print0 | xargs -0 sed -i '' \
-  -e "s|$root|<root>|g" -e "s|$real_home|<home>|g" \
-  -e "s|$(hostname)|<host>|g" -e "s|$(hostname -s)|<host>|g" -e "s|$(id -un)|<user>|g"
 echo "results in $results"
