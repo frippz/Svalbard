@@ -195,10 +195,13 @@ run_restic() {
   step no-plaintext no_plaintext "$RESTIC_REPOSITORY"
   for sig in INT TERM KILL; do
     step "interrupt-$sig" interrupt_backup "$sig" restic backup --json --host "$host" "$root/big"
-    step "snapshots-after-$sig" restic snapshots --json "$root/big"
+    step "snapshots-after-$sig" restic snapshots --json --path "$root/big"
     step "locks-after-$sig" restic list locks --no-lock
     step "check-after-$sig" restic check --json
   done
+  # A killed process cannot remove its lock; restic unlock removes stale ones.
+  step unlock-after-KILL restic unlock
+  step check-after-unlock restic check --json
   step backup-after-interrupt restic backup --json --host "$host" "$root/big"
   step concurrent-backup-and-prune concurrent restic backup --host "$host" --force "$root/big" -- restic prune
   step check-after-concurrent restic check --read-data --json
