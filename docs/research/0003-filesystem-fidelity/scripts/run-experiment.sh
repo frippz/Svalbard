@@ -135,6 +135,10 @@ src=$vol/src
 run_control() {
   begin control
   step identity verify "$src" "$src"
+  # A second build must match the first in every row: the fixture is
+  # reproducible.
+  "$python" -I "$scripts/make-fixture.py" "$vol/src-rebuilt" > /dev/null
+  step rebuilt-fixture verify "$src" "$vol/src-rebuilt"
   ditto "$src" "$vol/restore/ditto"
   step ditto verify "$src" "$vol/restore/ditto"
   cp -R "$src" "$vol/restore/cp-R"
@@ -171,6 +175,7 @@ run_rustic() {
   step version rustic --version
   step init rustic init
   step backup rustic backup --host "$host" "$src"
+  step check-read-data rustic check --read-data
   restore_both \
     rustic restore --sparse by-content "latest:$src" "$vol/restore/rustic" -- \
     rustic restore "latest:$src" "$root/host/restore/rustic"

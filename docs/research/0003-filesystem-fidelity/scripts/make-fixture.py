@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Builds the fidelity fixture: one small tree that holds each macOS file
 characteristic the fidelity spike (#3) measures. Every byte, name, mode and
-timestamp is fixed, so two runs produce the same fixture.
+timestamp is fixed, so two runs on one machine produce the same fixture;
+the folder icon comes from a system app and birth times are local time, so
+another macOS version or time zone may differ.
 
     make-fixture.py DEST
 

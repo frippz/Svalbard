@@ -42,9 +42,10 @@ Individual files are linked where they are used below.
 
 ## Method
 
-Three scripts, run from the repository root after the engine evaluation's
+Two commands, run from the repository root: the engine evaluation's
 download script, which fetches the pinned binaries and checks their
-SHA-256:
+SHA-256, then this experiment, which runs the other scripts in
+[`scripts/`](scripts/):
 
 ```sh
 docs/research/0001-backup-engine-evaluation/scripts/fetch-engines.sh
@@ -64,8 +65,8 @@ the network or an existing backup. The script then:
    directory and attaches it with owners enabled, because a mounted image
    ignores ownership by default and every ownership check would pass.
 2. Builds the fixture on it with [`make-fixture.py`](scripts/make-fixture.py).
-3. For each engine: creates a repository, backs the fixture up and restores
-   it twice. The first restore goes to the case-sensitive image with the
+3. For each engine: creates a repository, backs the fixture up (rustic
+   also runs `check --read-data`) and restores it twice. The first restore goes to the case-sensitive image with the
    engine's sparse-file option (`restic restore --sparse`,
    `rustic restore --sparse by-content`,
    `kopia snapshot restore --write-sparse-files`); the second goes to the
@@ -73,10 +74,15 @@ the network or an existing backup. The script then:
 4. Compares each restore with the source with [`verify.py`](scripts/verify.py),
    which prints one row per characteristic: preserved, altered (present
    but different) or lost (absent), with the number of entries checked.
-   Names are compared as raw bytes; times at nanosecond resolution, birth
-   times at microseconds, the resolution Python exposes.
-5. Controls: compares the source with itself, with a `ditto` copy and with
-   a `cp -R` copy, so a verifier bug cannot pass as an engine loss.
+   A restored name counts only when a directory listing holds exactly its
+   bytes, because APFS finds a name regardless of Unicode normalization,
+   and a default volume regardless of case. Times are compared at
+   nanosecond resolution, birth times at microseconds, the resolution
+   Python exposes.
+5. Controls: compares the source with itself, with a second build of the
+   fixture, with a `ditto` copy and with a `cp -R` copy, so a verifier bug
+   cannot pass as an engine loss and the fixture is shown to be
+   reproducible.
 6. For rustic, also restores rustic's snapshot with restic, and runs
    [`probe-getxattr.py`](scripts/probe-getxattr.py), which shows what
    macOS returns for a 4 KiB `getxattr` buffer.
@@ -133,17 +139,17 @@ reported by any engine. **Verified** for every cell.
 | Sparse file stays sparse | preserved | preserved | preserved |
 | Dataless file | not tested | not tested | not tested |
 
-The default restore to the case-insensitive volume differs in two rows,
+The default restore to the case-insensitive volume differs in two ways,
 the same for all three engines:
 
-- `readme.txt` and `README.txt` restore to one file: the second one
-  written replaces the first, with exit 0 and no warning. Which name
-  survived varied between rustic runs. **Verified**.
+- `readme.txt` and `README.txt` restore to one file, with exit 0 and no
+  warning: one name is lost, and the file that remains has the other's
+  contents. Which name survived varied between runs. **Verified**.
 - Without the sparse option the sparse file is written out in full,
   64 MiB allocated. **Verified**.
 
-The controls behaved as expected: the source compared with itself is
-preserved in every row, and `cp -R` loses or alters most metadata. `ditto`
+The controls behaved as expected: the source compared with itself and with
+a second build of the fixture is preserved in every row, and `cp -R` loses or alters most metadata. `ditto`
 loses setuid, setgid, sticky, the `everyone` group, symlink times, birth
 times of directories and an inherited ACL entry, so it is not a perfect
 reference either. **Verified**.
@@ -160,9 +166,10 @@ reference either. **Verified**.
   ([util.rs](https://github.com/Stebalien/xattr/blob/c0d3de0d4229e496584c4beb5882cbb1739f0632/src/util.rs#L17-L28)).
   macOS returns `ERANGE` for an ordinary attribute but reads the first
   4,096 bytes of `com.apple.ResourceFork` and reports success, as the probe
-  shows. **Verified**. A custom folder icon is a common modern case: its
-  1.4 MB icon was cut to 4 KiB. rustic's `check` cannot notice, because
-  the repository is consistent with what rustic read.
+  shows. **Verified**. The fixture's custom folder icon, one way a
+  current Mac still gets a large resource fork, was cut from 1.4 MB to
+  4 KiB. `rustic check --read-data` passed after the backup, because the
+  repository is consistent with what rustic read. **Verified**.
 - **No engine keeps ACLs.** macOS does not list an ACL among a file's
   extended attributes (`listxattr` on the fixture's ACL files returned only
   `com.apple.provenance`; **Verified**), and none of the three snapshot
@@ -215,6 +222,9 @@ reference either. **Verified**.
 ## Limitations
 
 - One run of each engine, on one Mac and one macOS version, as one user.
+  The fixture is reproducible on that machine; its folder icon comes from
+  a system app and its birth times from local time, so another macOS
+  version or time zone may build slightly different bytes.
   Root restores, restores over existing files and other users' files were
   not tested.
 - The fixture is small. Large attributes other than resource forks (over
@@ -271,7 +281,9 @@ Recommendations on which losses are acceptable:
   that "rustic's macOS metadata fidelity" be acceptable is not met by
   0.12.0 as it is.
 - A new issue: report the truncation upstream to rustic_core or the
-  `xattr` crate, with the probe as the reproduction. Filing upstream is
+  `xattr` crate, with the probe as the reproduction. A search of the rustic,
+  rustic_core and `xattr` issue trackers on 2026-12-08 found no existing
+  report. Filing upstream is
   public, so it waits for the developer.
 - A new issue: detect name collisions on a case-insensitive restore target
   and report them.

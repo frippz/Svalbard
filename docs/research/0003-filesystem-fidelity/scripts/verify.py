@@ -46,16 +46,30 @@ class Tree:
     def __init__(self, top):
         self.top = os.fsencode(top)
         self.cache = {}
+        self.names = {}
 
     def path(self, rel):
         return os.path.join(self.top, rel)
 
+    def present(self, rel):
+        """Whether rel exists with exactly these name bytes. APFS looks
+        names up regardless of Unicode normalization, and a default volume
+        regardless of case, so lstat alone would find a renamed entry."""
+        if rel == b"":
+            return True
+        parent, name = os.path.split(rel)
+        if not self.present(parent):
+            return False
+        if parent not in self.names:
+            try:
+                self.names[parent] = set(os.listdir(self.path(parent) if parent else self.top))
+            except (FileNotFoundError, NotADirectoryError):
+                self.names[parent] = set()
+        return name in self.names[parent]
+
     def lstat(self, rel):
         if rel not in self.cache:
-            try:
-                self.cache[rel] = os.lstat(self.path(rel))
-            except FileNotFoundError:
-                self.cache[rel] = None
+            self.cache[rel] = os.lstat(self.path(rel)) if self.present(rel) else None
         return self.cache[rel]
 
     def xattr(self, rel, name):
