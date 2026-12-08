@@ -40,7 +40,8 @@ Individual files are linked where they are used below.
   ([storage classes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html#sc-compare),
   read 2026-12-08); a standard restore typically finishes within 12 hours,
   a bulk one within 48
-  ([retrieval options](https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects-retrieval-options.html)).
+  ([retrieval options](https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects-retrieval-options.html),
+  read 2026-12-08).
   **Documented**.
 - Svalbard drives the engine as a bundled command-line binary from Swift,
   not as a linked library. A library is a later option only for rustic
@@ -69,7 +70,8 @@ directory, points `HOME` and `TMPDIR` into it, clears the engine and cloud
 variables it knows of, refuses to run when a system-wide rustic profile
 exists, keeps kopia out of the macOS Keychain, generates a dataset and
 runs each engine against its own repository there. It writes every step's
-output, exit code (for an interrupted or concurrent run, the engine's) and
+output, exit code (for an interrupted or concurrent run, the engine's:
+the prune's or maintenance's when it failed, else the backup's) and
 duration to the gitignored `out/results/`, replaces paths, user and host
 names in that output on any exit, and deletes the temporary directory. Nothing touches the network or an existing backup.
 
@@ -208,7 +210,7 @@ From the GitHub API on 2026-12-08:
   results appear only as log lines on stderr. **Documented**; JSON from
   backup, snapshots and forget, and the missing flag on check, prune and
   restore, **Verified**. It writes a
-  progress stream with `--json-progress`. **Verified** (`--help` of the
+  progress stream with `--json-progress`. **Documented** (`--help` of the
   pinned binary).
 - kopia offers `--json` on snapshot create and list and on policy show,
   among others. `content verify` reports its counters as a log line on
@@ -391,8 +393,8 @@ A backup of the 1 GiB file was signalled one second after it started:
     **Documented**; prune with both options succeeding while cold data was
     unreadable **Verified** (locally).
   - restore without a warm-up command crashed with a panic (exit 134)
-    instead of reporting the unreadable pack; its crash report gives the
-    cause as an `unwrap()` on the "Failed to open the file" error.
+    instead of reporting the unreadable pack; both crash reports it wrote
+    give the cause as an `unwrap()` on the "Failed to open the file" error.
     **Verified**.
   - restore with a warm-up command that made only the requested packs
     readable warmed exactly the two data packs and matched the source.
@@ -502,16 +504,14 @@ owns this question.
   cold part as the recovery path.
 - [#3](https://github.com/frippz/Svalbard/issues/3): measure metadata
   fidelity for rustic and restic.
-- [#7](https://github.com/frippz/Svalbard/issues/7): find out why restic
-  kept the lock of a killed process, and how Svalbard clears stale locks
-  safely.
 - [#9](https://github.com/frippz/Svalbard/issues/9): choose the repository
   layout for a NAS plus Deep Archive: two repositories, or one copied to
   the other.
 - [#7](https://github.com/frippz/Svalbard/issues/7) and
   [#12](https://github.com/frippz/Svalbard/issues/12): the lifecycle on a
   local repository and on a NAS share, including interrupted prune and
-  restore.
+  restore, why restic kept the lock of a killed process, and how Svalbard
+  clears stale locks safely.
 - A new issue: report rustic's exit 0 after SIGINT/SIGTERM and its restore
   panic upstream, and kopia's exit 0 after cancellation. Filing upstream is
   public, so it waits for the developer.

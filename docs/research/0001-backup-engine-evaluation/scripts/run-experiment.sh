@@ -21,8 +21,9 @@ for tool in rustic restic kopia; do
   [ -x "$bin/$tool" ] || { echo "missing $bin/$tool; run fetch-engines.sh" >&2; exit 1; }
 done
 
-# rustic merges /etc/rustic/rustic.toml, which HOME does not redirect; a
-# profile there could name a real hot repository or hooks.
+# rustic merges /etc/rustic/rustic.toml, which HOME does not redirect
+# (https://github.com/rustic-rs/rustic/blob/c4ce22f5b22074fc5a30838580a846cfdbab0782/src/config.rs#L316-L367);
+# a profile there could name a real hot repository or hooks.
 [ -e /etc/rustic ] && { echo "refusing to run: /etc/rustic exists" >&2; exit 1; }
 for var in $(env | cut -d= -f1 | grep -E '^(RESTIC_|RUSTIC_|KOPIA_|AWS_|B2_|AZURE_|GOOGLE_|RCLONE_|OS_|ST_|SWIFT_)'); do
   unset "$var"
@@ -52,10 +53,6 @@ scrub() {
       s/\Q$ENV{SCRUB_SHORT}\E/<host>/g; s/\Q$ENV{SCRUB_USER}\E/<user>/g'
 }
 cleanup() {
-  # rustic's crash reports land in $TMPDIR; keep their cause with the results.
-  if [ -d "$results/hotcold" ]; then
-    grep -h '^cause' "$root"/tmp/report-*.toml > "$results/hotcold/crash-report-causes.txt" 2>/dev/null
-  fi
   scrub
   if [ "${KEEP:-0}" = 1 ]; then echo "kept $root"
   elif is_disposable "$root"; then rm -rf "$root"; fi
@@ -177,7 +174,7 @@ interrupt_backup() {
 
 # concurrent BACKUP_CMD -- OTHER_CMD...: runs a backup of $root/big and,
 # a second later, OTHER_CMD on the same repository; prints both exit codes
-# and returns the first non-zero one.
+# and returns OTHER_CMD's when it is non-zero, else the backup's.
 concurrent() {
   local backup=() other=()
   while [ "$1" != "--" ]; do backup+=("$1"); shift; done; shift
@@ -355,6 +352,8 @@ run_hotcold() {
   step prune-cold-frozen-keep-pack rustic prune --keep-pack 180d
   step prune-cold-frozen-instant rustic prune --instant-delete
   step restore-cold-frozen rustic restore "latest:$src" "$out"
+  # The crash report rustic writes to TMPDIR names the panic's cause.
+  step crash-report-causes sh -c 'grep -h "^cause" "$1"/report-*.toml' sh "$TMPDIR"
   # The warm-up command stands in for an S3 RestoreObject request: it makes
   # only the packs rustic asks for readable, and logs which ones they were.
   printf '#!/bin/sh\nf=%q/data/$(echo "$1" | cut -c1-2)/$1\nchmod u+r "$f" && echo "$1" >> %q/warmed.log\n' "$cold" "$root" > "$root/thaw.sh"
