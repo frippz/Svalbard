@@ -1,0 +1,518 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		762DB0A31EFF0B1D3C49895E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E5B6A788D3B490473215B0B0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3EC92F96D3C6DE3031A4FC17;
+			remoteInfo = Svalbard;
+		};
+		F0AC1C32D9EB95F444987A94 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E5B6A788D3B490473215B0B0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3EC92F96D3C6DE3031A4FC17;
+			remoteInfo = Svalbard;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		361CB43A5CDDA873B8213A9B /* SvalbardTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SvalbardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7EFF5B9D8CCB255658DC9D7A /* Svalbard.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Svalbard.xcconfig; sourceTree = "<group>"; };
+		9513B56611E05C2D676BDA09 /* SvalbardUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SvalbardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BD2CD3636AD958EC83419A04 /* Svalbard.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Svalbard.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CF2237DC8CB758E6A4BFA0FC /* SvalbardUITests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = SvalbardUITests.xcconfig; sourceTree = "<group>"; };
+		E1C8119BAF7116522A749D96 /* SvalbardTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = SvalbardTests.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		A367F262F38B5FBB9B262ABC /* Sources/Svalbard */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Sources/Svalbard;
+			sourceTree = "<group>";
+		};
+		CA7CA15CE98A963A032E21AF /* Tests/SvalbardTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Tests/SvalbardTests;
+			sourceTree = "<group>";
+		};
+		D6CB62179592D9EDAC21EE59 /* Tests/SvalbardUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Tests/SvalbardUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXGroup section */
+		20D6F7524B67723EC1EE88C4 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				7EFF5B9D8CCB255658DC9D7A /* Svalbard.xcconfig */,
+				E1C8119BAF7116522A749D96 /* SvalbardTests.xcconfig */,
+				CF2237DC8CB758E6A4BFA0FC /* SvalbardUITests.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		7C518C224695E5C406D6684C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BD2CD3636AD958EC83419A04 /* Svalbard.app */,
+				361CB43A5CDDA873B8213A9B /* SvalbardTests.xctest */,
+				9513B56611E05C2D676BDA09 /* SvalbardUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		E17CB31B8683B8690D03578A = {
+			isa = PBXGroup;
+			children = (
+				20D6F7524B67723EC1EE88C4 /* Config */,
+				A367F262F38B5FBB9B262ABC /* Sources/Svalbard */,
+				CA7CA15CE98A963A032E21AF /* Tests/SvalbardTests */,
+				D6CB62179592D9EDAC21EE59 /* Tests/SvalbardUITests */,
+				7C518C224695E5C406D6684C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0B65C4C49D00AC85EBAB7C69 /* SvalbardUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B07615ED5BC5AD3DCD977B20 /* Build configuration list for PBXNativeTarget "SvalbardUITests" */;
+			buildPhases = (
+				FDB910E0AB14902B8D66B54D /* Sources */,
+				A93B42340D39C50F8660A691 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0D4DC2998A2C3A7F2D1CC869 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				D6CB62179592D9EDAC21EE59 /* Tests/SvalbardUITests */,
+			);
+			name = SvalbardUITests;
+			packageProductDependencies = (
+			);
+			productName = SvalbardUITests;
+			productReference = 9513B56611E05C2D676BDA09 /* SvalbardUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		34E2CA06C4C631BB4661D1D0 /* SvalbardTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4057B2E0EECBCCB1F997904B /* Build configuration list for PBXNativeTarget "SvalbardTests" */;
+			buildPhases = (
+				483EF46CDA1EB684087EA810 /* Sources */,
+				C414E2B3E2CE652AF78EF16D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FC34934209F098C681AF9BFE /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				CA7CA15CE98A963A032E21AF /* Tests/SvalbardTests */,
+			);
+			name = SvalbardTests;
+			packageProductDependencies = (
+			);
+			productName = SvalbardTests;
+			productReference = 361CB43A5CDDA873B8213A9B /* SvalbardTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		3EC92F96D3C6DE3031A4FC17 /* Svalbard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 918C4B208AF6FBDD7EB97761 /* Build configuration list for PBXNativeTarget "Svalbard" */;
+			buildPhases = (
+				059F429C5BD927D8C664D856 /* Sources */,
+				DDE5F3336422C36F4EEE5CD4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A367F262F38B5FBB9B262ABC /* Sources/Svalbard */,
+			);
+			name = Svalbard;
+			packageProductDependencies = (
+			);
+			productName = Svalbard;
+			productReference = BD2CD3636AD958EC83419A04 /* Svalbard.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E5B6A788D3B490473215B0B0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					0B65C4C49D00AC85EBAB7C69 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					34E2CA06C4C631BB4661D1D0 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					3EC92F96D3C6DE3031A4FC17 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = 7BDF8511693B383C87C7C61C /* Build configuration list for PBXProject "Svalbard" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = E17CB31B8683B8690D03578A;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 7C518C224695E5C406D6684C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				3EC92F96D3C6DE3031A4FC17 /* Svalbard */,
+				34E2CA06C4C631BB4661D1D0 /* SvalbardTests */,
+				0B65C4C49D00AC85EBAB7C69 /* SvalbardUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A93B42340D39C50F8660A691 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C414E2B3E2CE652AF78EF16D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DDE5F3336422C36F4EEE5CD4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		059F429C5BD927D8C664D856 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		483EF46CDA1EB684087EA810 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FDB910E0AB14902B8D66B54D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0D4DC2998A2C3A7F2D1CC869 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3EC92F96D3C6DE3031A4FC17 /* Svalbard */;
+			targetProxy = F0AC1C32D9EB95F444987A94 /* PBXContainerItemProxy */;
+		};
+		FC34934209F098C681AF9BFE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3EC92F96D3C6DE3031A4FC17 /* Svalbard */;
+			targetProxy = 762DB0A31EFF0B1D3C49895E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		2BD70F548266860FBE4E3543 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		535AE7894C0A26CEA5B263B5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		77CC1D913B0995388A2226BE /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7EFF5B9D8CCB255658DC9D7A /* Svalbard.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		955CD66D0EFE984E76855D9A /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = CF2237DC8CB758E6A4BFA0FC /* SvalbardUITests.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		A6ADCFA9749286A6E00CAF2A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E1C8119BAF7116522A749D96 /* SvalbardTests.xcconfig */;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		BB5735980BF19E5622502B5A /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E1C8119BAF7116522A749D96 /* SvalbardTests.xcconfig */;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		EA8FD050CAC457850E1E141D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = CF2237DC8CB758E6A4BFA0FC /* SvalbardUITests.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		FEECDA41D10B5ED6BF75C54B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7EFF5B9D8CCB255658DC9D7A /* Svalbard.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4057B2E0EECBCCB1F997904B /* Build configuration list for PBXNativeTarget "SvalbardTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A6ADCFA9749286A6E00CAF2A /* Debug */,
+				BB5735980BF19E5622502B5A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7BDF8511693B383C87C7C61C /* Build configuration list for PBXProject "Svalbard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				535AE7894C0A26CEA5B263B5 /* Debug */,
+				2BD70F548266860FBE4E3543 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		918C4B208AF6FBDD7EB97761 /* Build configuration list for PBXNativeTarget "Svalbard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FEECDA41D10B5ED6BF75C54B /* Debug */,
+				77CC1D913B0995388A2226BE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B07615ED5BC5AD3DCD977B20 /* Build configuration list for PBXNativeTarget "SvalbardUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA8FD050CAC457850E1E141D /* Debug */,
+				955CD66D0EFE984E76855D9A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = E5B6A788D3B490473215B0B0 /* Project object */;
+}

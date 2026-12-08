@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr checkout:*)",
+      "Bash(gh repo edit:*)",
+      "Bash(gh repo delete:*)",
+      "Bash(aws:*)",
+      "Bash(tmutil:*)",
+      "Bash(diskutil:*)",
+      "Read(/Library/Application Support/ArqAgent/**)",
+      "Read(~/Library/Application Support/ArqAgent/**)"
+    ],
+    "deny": [
+      "Edit(/Library/Application Support/ArqAgent/**)",
+      "Edit(~/Library/Application Support/ArqAgent/**)",
+      "Write(/Library/Application Support/ArqAgent/**)",
+      "Write(~/Library/Application Support/ArqAgent/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/claude-guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

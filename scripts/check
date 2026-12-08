@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# The local gate AGENTS.md#the-gate requires, and what CI runs: the Markdown
+# checks, then, unless every changed file is Markdown, the build and the unit tests, and with --ui the UI tests. On success with a clean working tree
+# it records the tree of HEAD where .githooks/pre-push reads it.
+#
+#   scripts/check            the full gate
+#   scripts/check --docs     only the Markdown checks
+#   scripts/check --ui       also run the UI tests, which take over the
+#                            screen and need macOS automation mode; CI
+#                            always runs them
+#
+# Logs go to test-results/, gitignored.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+docs_only=false
+forced_docs=false
+ui_tests=false
+for arg in "$@"; do
+  case $arg in
+    --docs) docs_only=true; forced_docs=true ;;
+    --ui) ui_tests=true ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
+tree_at_start=$(git rev-parse -q --verify 'HEAD^{tree}' || true)
+clean() { [ -z "$(git status --porcelain --untracked-files=all)" ]; }
+clean_at_start=false
+clean && clean_at_start=true
+
+# Compare with the merge base with origin/main; without one, run everything.
+if ! $docs_only && base=$(git merge-base HEAD origin/main 2>/dev/null); then
+  changed=$( { git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard; } | sort -u)
+  if [ -n "$changed" ] && ! grep -qv '\.md$' <<<"$changed"; then
+    docs_only=true
+    echo "Gate: only Markdown changed, running the Markdown checks only."
+  fi
+fi
+
+echo "Gate: Markdown checks"
+python3 scripts/check-docs.py
+
+if ! $docs_only; then
+  mkdir -p test-results
+
+  # Signing is ad-hoc unless Local.xcconfig sets a team; see
+  # Config/Project.xcconfig.
+  common=(-project Svalbard.xcodeproj -destination 'platform=macOS'
+          -derivedDataPath .build-xcode)
+
+  run() {
+    local name=$1; shift
+    echo "Gate: $name (log: test-results/$name.log)"
+    if ! xcodebuild "$@" >"test-results/$name.log" 2>&1; then
+      grep -E 'error:|failed|FAILED' "test-results/$name.log" | head -40 >&2 || true
+      echo "Gate failed at $name; full log in test-results/$name.log." >&2
+      exit 1
+    fi
+  }
+
+  run build build -scheme Svalbard "${common[@]}"
+  run unit-tests test -scheme Svalbard -only-testing:SvalbardTests "${common[@]}"
+  if $ui_tests; then
+    run ui-tests test -scheme Svalbard -only-testing:SvalbardUITests "${common[@]}"
+  fi
+fi
+
+if ! $forced_docs && $clean_at_start && clean && [ "$(git rev-parse -q --verify 'HEAD^{tree}' || true)" = "$tree_at_start" ] && [ -n "$tree_at_start" ]; then
+  echo "$tree_at_start" >"$(git rev-parse --git-path gate-pass)"
+  echo "Gate passed; recorded tree $tree_at_start."
+else
+  echo "Gate passed, but not recorded: the tree had uncommitted changes, HEAD moved, or only the Markdown checks were forced."
+fi

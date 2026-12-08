@@ -1,0 +1,50 @@
+name: CI
+
+# Push only on main: a branch's commits get their run from pull_request, so
+# no push run reports the required check beside it with a different base.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Read-only whatever the repository default, since pull requests from forks
+# run here.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The same gate the pre-push hook requires; it runs only the Markdown
+  # checks when only Markdown changed, so the job always runs and reports.
+  check:
+    name: Check
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      # Pinned rather than the image default, so an image update does not
+      # change the toolchain unannounced.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The gate compares with the merge base with origin/main.
+          fetch-depth: 0
+
+      - name: Show toolchain
+        run: xcodebuild -version
+
+      - name: Gate
+        run: scripts/check --ui
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: ignore

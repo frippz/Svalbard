@@ -1,0 +1,6 @@
+#include "Project.xcconfig"
+
+PRODUCT_NAME = Svalbard
+PRODUCT_BUNDLE_IDENTIFIER = se.frodlund.Svalbard
+INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.utilities
+INFOPLIST_KEY_NSHumanReadableCopyright = Copyright © 2026 Fredrik Frodlund. MIT License.

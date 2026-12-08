@@ -1,0 +1,8 @@
+#include "Project.xcconfig"
+
+PRODUCT_NAME = SvalbardUITests
+PRODUCT_BUNDLE_IDENTIFIER = se.frodlund.SvalbardUITests
+TEST_TARGET_NAME = Svalbard
+// With ad-hoc signing the hardened test runner refuses to load the test
+// bundle ("different Team IDs"); the runner never ships.
+ENABLE_HARDENED_RUNTIME = NO

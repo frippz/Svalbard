@@ -1,0 +1,29 @@
+// Build settings for every target. Settings live in these files, not in
+// Svalbard.xcodeproj, so they can carry comments and change in reviewable
+// diffs; target-specific settings are in the target's own file.
+
+MACOSX_DEPLOYMENT_TARGET = 26.0
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+// No release process yet; a release ticket adds version stamping.
+MARKETING_VERSION = 0.0.0
+CURRENT_PROJECT_VERSION = 1
+ENABLE_HARDENED_RUNTIME = YES
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+DEAD_CODE_STRIPPING = YES
+GENERATE_INFOPLIST_FILE = YES
+
+// Signing. Ad-hoc ("-") needs no certificate, so the app builds anywhere,
+// CI included, but its code identity changes with every build: macOS then
+// forgets Full Disk Access and Keychain grants. For a stable identity,
+// create Local.xcconfig at the repository root (gitignored) with your team:
+//
+//   DEVELOPMENT_TEAM = <your team ID>
+//   CODE_SIGN_IDENTITY = Apple Development
+//
+// A free Apple ID's Personal Team is enough for local builds.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "../Local.xcconfig"

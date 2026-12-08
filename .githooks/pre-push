@@ -1,0 +1,61 @@
+#!/bin/sh
+# Refuses a push to main, an update of an existing remote tag and any push
+# that is not a fast-forward of the remote branch it updates, which a
+# force-push would be; see AGENTS.md#git-workflow. Creating and deleting
+# other branches is allowed.
+#
+# Every other pushed ref, except a deletion, must pass the local gate
+# (scripts/check) first, unless its tree already passed or GATE_SKIP
+# gives a reason; see AGENTS.md#the-gate.
+is_zero() { [ -z "$(echo "$1" | tr -d 0)" ]; }
+
+record=$(git rev-parse --git-path gate-pass)
+
+# Lets a pushed commit through when its tree passed the gate, running the
+# gate first when the commit is the clean, checked-out HEAD.
+gate() {
+  if [ -n "$GATE_SKIP" ]; then
+    echo "Gate skipped for $2: $GATE_SKIP" >&2
+    return 0
+  fi
+  tree=$(git rev-parse "$1^{tree}")
+  [ -f "$record" ] && [ "$tree" = "$(cat "$record")" ] && return 0
+  if [ "$(git rev-parse "$1^{commit}")" != "$(git rev-parse HEAD)" ] ||
+    [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+    echo "Refused: $2 has not passed the gate, which runs only on the checked-out commit with no uncommitted changes. Check it out, commit or remove the changes, and run scripts/check." >&2
+    return 1
+  fi
+  echo "Running the gate before pushing $2; running scripts/check first keeps pushes instant." >&2
+  # stdin holds the hook's list of refs; keep the gate from reading it.
+  if ! scripts/check </dev/null >&2; then
+    echo "Refused: the gate failed for $2." >&2
+    return 1
+  fi
+  # A pass counts only when recorded for this tree, so not when the working
+  # tree or HEAD changed during the run.
+  if [ "$tree" != "$(cat "$record" 2>/dev/null)" ]; then
+    echo "Refused: the gate did not record a pass for $2, because the working tree or HEAD changed during the run. Push again." >&2
+    return 1
+  fi
+}
+
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "Refused: never push to main; submit a pull request. See AGENTS.md#git-workflow." >&2
+    status=1
+  elif is_zero "$local_sha"; then
+    : # Deleting a remote ref.
+  elif is_zero "$remote_sha"; then
+    gate "$local_sha" "$remote_ref" || status=1 # Creating a remote ref.
+  elif [ "${remote_ref#refs/tags/}" != "$remote_ref" ]; then
+    echo "Refused: $remote_ref already exists; replacing a tag is a force-push. See AGENTS.md#git-workflow." >&2
+    status=1
+  elif ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "Refused: $remote_ref is not a fast-forward, or its remote tip is not fetched; never force-push. Fetch and merge instead. See AGENTS.md#git-workflow." >&2
+    status=1
+  else
+    gate "$local_sha" "$remote_ref" || status=1
+  fi
+done
+exit $status
