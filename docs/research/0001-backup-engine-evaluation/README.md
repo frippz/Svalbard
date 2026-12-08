@@ -95,7 +95,7 @@ SHA-256 manifest), the symlink target and the one extended attribute.
 Modes, timestamps, flags, ACLs and other metadata are the fidelity spike's
 job ([#3](https://github.com/frippz/Svalbard/issues/3)).
 
-The cited run: 2026-12-08 19:18 UTC, scripts at `3cdc223`, on an Apple
+The cited run: 2026-12-08 19:20 UTC, scripts at `ef4b91d`, on an Apple
 Silicon Mac with macOS 27.2.1, using rustic 0.12.0, restic 0.20.0 (go
 1.27.4) and kopia 0.23.1.
 
@@ -302,7 +302,7 @@ A backup of the 1 GiB file was signalled one second after it started:
   trust their exit codes and must confirm a backup from the snapshot list.
   **Verified**.
 - After each interruption, rustic's check exited 0 but warned about pack
-  files not in the index (7, 14 and 21 after the three signals); a later
+  files not in the index (8, 15 and 23 after the three signals; the count depends on timing); a later
   prune marks them for deletion. **Verified**.
 - restic's check after SIGINT and SIGTERM found no errors and suggested a
   prune for the orphaned data. **Verified**.
