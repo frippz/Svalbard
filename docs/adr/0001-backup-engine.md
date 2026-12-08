@@ -13,8 +13,8 @@ implementation, can still check and restore every repository. rustic is
 the only candidate whose routine operations avoid cold data, whose prune
 can leave packs alone until a minimum age, and whose restore can request
 cold packs first. restic restores from Deep Archive only behind an Alpha
-feature flag and has no minimum pack age. kopia does not support Deep
-Archive at all, drops extended attributes, and can be restored only with
+feature flag and has no minimum pack age. kopia says it will not work with
+Deep Archive, drops extended attributes, and can be restored only with
 kopia. The evidence is in the
 [backup engine evaluation](../research/0001-backup-engine-evaluation/README.md).
 

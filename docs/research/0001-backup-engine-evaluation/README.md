@@ -35,8 +35,13 @@ Individual files are linked where they are used below.
 - The developer's target is an Arq-like setup: a local or NAS repository
   plus S3 Glacier Deep Archive for a large photo library, with retention of
   24 hourly, 30 daily, 52 weekly and 60 monthly snapshots. Deep Archive
-  bills a 180-day minimum storage duration and needs a restore request,
-  taking hours, before an object can be read.
+  has a 180-day minimum storage duration and an object must be restored
+  before it can be read
+  ([storage classes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html#sc-compare),
+  read 2026-12-08); a standard restore typically finishes within 12 hours,
+  a bulk one within 48
+  ([retrieval options](https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects-retrieval-options.html)).
+  **Documented**.
 - Svalbard drives the engine as a bundled command-line binary from Swift,
   not as a linked library. A library is a later option only for rustic
   (rustic_core).
@@ -60,12 +65,13 @@ docs/research/0001-backup-engine-evaluation/scripts/run-experiment.sh
 macOS arm64 release of each engine and refuses one whose SHA-256 differs
 from the pinned value or from the project's own checksum file.
 [`run-experiment.sh`](scripts/run-experiment.sh) creates a temporary
-directory, points `HOME` and `TMPDIR` into it, clears every engine and cloud
-variable, keeps kopia out of the macOS Keychain, generates a dataset and
+directory, points `HOME` and `TMPDIR` into it, clears the engine and cloud
+variables it knows of, refuses to run when a system-wide rustic profile
+exists, keeps kopia out of the macOS Keychain, generates a dataset and
 runs each engine against its own repository there. It writes every step's
-output, exit code and duration to the gitignored `out/results/`, replaces
-paths, user and host names in that output, and deletes the temporary
-directory. Nothing touches the network or an existing backup.
+output, exit code (for an interrupted or concurrent run, the engine's) and
+duration to the gitignored `out/results/`, replaces paths, user and host
+names in that output on any exit, and deletes the temporary directory. Nothing touches the network or an existing backup.
 
 The dataset (about 23 MiB) holds 50 small text files, a 4 MiB file of
 repeated text with a plaintext sentinel, 8 MiB of random data and an
@@ -87,7 +93,7 @@ SHA-256 manifest), the symlink target and the one extended attribute.
 Modes, timestamps, flags, ACLs and other metadata are the fidelity spike's
 job ([#3](https://github.com/frippz/Svalbard/issues/3)).
 
-The cited run: 2026-12-08 19:10 UTC, scripts at `5c6826b`, on an Apple
+The cited run: 2026-12-08 19:18 UTC, scripts at `3cdc223`, on an Apple
 Silicon Mac with macOS 27.2.1, using rustic 0.12.0, restic 0.20.0 (go
 1.27.4) and kopia 0.23.1.
 
@@ -97,6 +103,8 @@ Silicon Mac with macOS 27.2.1, using rustic 0.12.0, restic 0.20.0 (go
 source says so, **Unverified** that it is believed without either.
 
 ### Summary
+
+The marks are in the sections that follow.
 
 | Criterion | rustic 0.12.0 | restic 0.20.0 | kopia 0.23.1 |
 | --- | --- | --- | --- |
@@ -168,8 +176,7 @@ From the GitHub API on 2026-12-08:
   **Documented**.
 - All three permit bundling the binary in a free macOS app with their
   licence notice. Each binary also carries its dependencies' licences
-  (rustic's lock file lists 736 crates, restic's `go.mod` about 100 modules,
-  kopia's about 140), which must be shipped as notices too. Whether any
+  (see [Dependency footprint](#dependency-footprint-and-binary-size)), which must be shipped as notices too. Whether any
   transitive dependency needs more than a notice was not audited.
   **Unverified**.
 
@@ -201,7 +208,8 @@ From the GitHub API on 2026-12-08:
   results appear only as log lines on stderr. **Documented**; JSON from
   backup, snapshots and forget, and the missing flag on check, prune and
   restore, **Verified**. It writes a
-  progress stream with `--json-progress`. **Documented** (`--help`).
+  progress stream with `--json-progress`. **Verified** (`--help` of the
+  pinned binary).
 - kopia offers `--json` on snapshot create and list and on policy show,
   among others. `content verify` reports its counters as a log line on
   stderr. **Verified**.
@@ -240,8 +248,8 @@ From the GitHub API on 2026-12-08:
   independent implementations in different languages. restic listed,
   checked and restored the cold part of a rustic hot/cold repository, and
   the restore matched the source. **Verified**.
-- A kopia repository needs kopia, a single implementation. **Documented**
-  (no other implementation is known; **Unverified** that none exists).
+- A kopia repository needs kopia; no other implementation is known.
+  **Unverified**.
 - All three are single binaries that run without configuration given a
   repository location and password. **Verified**.
 
@@ -254,8 +262,10 @@ From the GitHub API on 2026-12-08:
   and new files and added about 4 MiB (rustic: 1 new, 1 changed, 57
   unmodified; restic: 1 new, 1 changed, 56 unmodified; the two count
   differently). **Verified**.
-- rustic and restic use content-defined chunking with the same parameters
-  ([design](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/design.rst)),
+- rustic and restic use content-defined chunking with the same parameters,
+  since rustic writes the same format
+  ([rustic README](https://github.com/rustic-rs/rustic/blob/c4ce22f5b22074fc5a30838580a846cfdbab0782/README.md#about),
+  [design](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/design.rst)),
   so either can deduplicate against the other's data. **Documented**.
 
 ### Encryption and compression
@@ -268,9 +278,11 @@ From the GitHub API on 2026-12-08:
   ([encryption](https://github.com/kopia/kopia/blob/72ec08fd8edb86c67ed27099bf1b955e1f308ffa/site/content/docs/Advanced/Encryption/_index.md)).
   **Documented**. No engine left the plaintext sentinel in any repository
   file. **Verified**.
-- rustic and restic compress with zstd by default in format version 2: the
-  4 MiB of repeated text left their repositories about 5 MiB smaller than
-  kopia's. kopia's global policy has no compressor (`"compressorName":
+- restic compresses with zstd at level `auto` by default in format
+  version 2
+  ([tuning](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/047_tuning_parameters.rst?plain=1#L58-L62)).
+  **Documented**. rustic and restic both compressed: the 4 MiB of repeated
+  text left their repositories about 5 MiB smaller than kopia's. kopia's global policy has no compressor (`"compressorName":
   "none"`) until one is set. **Verified**.
 
 ### Cancellation and interruption
@@ -365,7 +377,9 @@ A backup of the 1 GiB file was signalled one second after it started:
   snapshots, index and tree packs). Every command except restore reads from
   hot; restore runs a user-supplied warm-up command for the packs it needs
   ([cold storage](https://github.com/rustic-rs/docs/blob/d9eb1d4c71f258f530c28effc5d3c09fae857fb1/src/commands/init/cold_storage.md)).
-  **Documented**. In the experiment, with every cold data file unreadable:
+  **Documented**. In the experiment, the two cold data files written by the
+  first backup were made unreadable; packs written afterwards stayed
+  readable. With those unreadable:
   - an incremental backup, snapshots, check, forget and prune all
     succeeded, so none needed a cold pack. **Verified** (locally).
   - prune repacks only hot-cacheable packs by default in a hot/cold
@@ -377,17 +391,16 @@ A backup of the 1 GiB file was signalled one second after it started:
     **Documented**; prune with both options succeeding while cold data was
     unreadable **Verified** (locally).
   - restore without a warm-up command crashed with a panic (exit 134)
-    instead of reporting the unreadable pack. **Verified**. In an earlier
-    run of the same step, the crash report named an `unwrap()` on the
-    "Permission denied" error, at `restore.rs` line 639 of rustic_core
-    0.14.0. **Verified** (earlier run).
+    instead of reporting the unreadable pack; its crash report gives the
+    cause as an `unwrap()` on the "Failed to open the file" error.
+    **Verified**.
   - restore with a warm-up command that made only the requested packs
     readable warmed exactly the two data packs and matched the source.
     **Verified** (locally).
   - the hot repository alone is not a valid repository; rustic refused it.
     **Verified**.
   - the cold repository is a complete restic-format repository. With the
-    rustic docs' S3 example, where the cold bucket's default storage class
+    rustic docs' [S3 example](https://github.com/rustic-rs/docs/blob/d9eb1d4c71f258f530c28effc5d3c09fae857fb1/src/commands/init/cold_storage.md?plain=1#L176-L196), where the cold bucket's default storage class
     is `DEEP_ARCHIVE`, its metadata is archived too, so recovering with
     restic alone means restoring the whole cold bucket from Deep Archive
     first. **Documented**; restic's restore from a readable cold part
@@ -422,8 +435,8 @@ owns this question.
 - kopia's snapshot entry stores name, type, mode, size, mtime, uid and gid,
   with no field for extended attributes, ACLs, flags or creation time
   ([manifest.go](https://github.com/kopia/kopia/blob/72ec08fd8edb86c67ed27099bf1b955e1f308ffa/snapshot/manifest.go#L121-L131)).
-  That loses Finder tags, quarantine flags and resource forks, which macOS
-  keeps in extended attributes. **Documented**.
+  **Documented**. That would lose Finder tags, quarantine flags and
+  resource forks, which macOS keeps in extended attributes (unverified).
 - rustic's documentation says it does not save extended attributes
   ([special items](https://github.com/rustic-rs/docs/blob/d9eb1d4c71f258f530c28effc5d3c09fae857fb1/src/commands/backup/special_items_metadata.md?plain=1#L22-L27)),
   but 0.12.0 saved and restored one; the page is stale. **Verified**.
@@ -432,8 +445,10 @@ owns this question.
 
 - rustic 21.5 MB, restic 37.3 MB, kopia 48.2 MB, each a single arm64
   executable with no runtime beyond macOS. **Verified**.
-- Build-time dependencies: rustic 736 crates in its lock file, restic about
-  100 Go modules, kopia about 140. **Documented** (lock files at the pins).
+- Build-time dependencies: rustic 736 crates in its
+  [lock file](https://github.com/rustic-rs/rustic/blob/c4ce22f5b22074fc5a30838580a846cfdbab0782/Cargo.lock), restic about 100 Go modules in its
+  [go.mod](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/go.mod), kopia about 140 in
+  [its](https://github.com/kopia/kopia/blob/72ec08fd8edb86c67ed27099bf1b955e1f308ffa/go.mod). **Documented**.
 
 ## Limitations
 
@@ -487,6 +502,12 @@ owns this question.
   cold part as the recovery path.
 - [#3](https://github.com/frippz/Svalbard/issues/3): measure metadata
   fidelity for rustic and restic.
+- [#7](https://github.com/frippz/Svalbard/issues/7): find out why restic
+  kept the lock of a killed process, and how Svalbard clears stale locks
+  safely.
+- [#9](https://github.com/frippz/Svalbard/issues/9): choose the repository
+  layout for a NAS plus Deep Archive: two repositories, or one copied to
+  the other.
 - [#7](https://github.com/frippz/Svalbard/issues/7) and
   [#12](https://github.com/frippz/Svalbard/issues/12): the lifecycle on a
   local repository and on a NAS share, including interrupted prune and
