@@ -70,8 +70,9 @@ directory, points `HOME` and `TMPDIR` into it, clears the engine and cloud
 variables it knows of, refuses to run when a system-wide rustic profile
 exists, keeps kopia out of the macOS Keychain, generates a dataset and
 runs each engine against its own repository there. It writes every step's
-output, exit code (for an interrupted or concurrent run, the engine's:
-the prune's or maintenance's when it failed, else the backup's) and
+output, exit code (for an interrupted backup, the engine's; for a
+concurrent run, the prune's or maintenance's when it failed, else the
+backup's) and
 duration to the gitignored `out/results/`, replaces paths, user and host
 names in that output on any exit, and deletes the temporary directory. Nothing touches the network or an existing backup.
 
@@ -95,7 +96,7 @@ SHA-256 manifest), the symlink target and the one extended attribute.
 Modes, timestamps, flags, ACLs and other metadata are the fidelity spike's
 job ([#3](https://github.com/frippz/Svalbard/issues/3)).
 
-The cited run: 2026-12-08 19:20 UTC, scripts at `ef4b91d`, on an Apple
+The cited run: 2026-12-08, about 19:22 to 19:23 UTC, scripts at `ef4b91d`, on an Apple
 Silicon Mac with macOS 27.2.1, using rustic 0.12.0, restic 0.20.0 (go
 1.27.4) and kopia 0.23.1.
 
