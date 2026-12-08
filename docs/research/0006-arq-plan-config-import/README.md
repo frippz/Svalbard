@@ -146,14 +146,14 @@ with the encryption password when the set is encrypted.
 | Retention | Yes | `retainHours`, `retainDays`, `retainWeeks`, `retainMonths`, `retainAll`, `keepDeletedFiles` | Documented |
 | Storage class | Yes, per folder | `backupFolderPlansByUUID[].blobStorageClass`; not `backupconfig.json`, where it is unused | Documented |
 | Destination | Partly | The plan holds only `storageLocationId`; the destination's type and name show in `arqc stats`. Bucket, endpoint and credentials are not in the backup set and should never be imported from it | Documented; credentials Unverified |
-| Storage budget | Probably | Arq has a "Limit storage used" budget on the Retention tab since 7.24.1 (release notes); its field is not in the documented plan sample, so where it is stored is Unverified | Documented |
+| Storage budget | Probably | Arq has budget-based retention since 7.1.1, "Limit storage used" on the Retention tab (release notes); the documented plan sample has no budget field | Documented that it exists; where it is stored Unverified |
 | Bandwidth limit | Yes | `transferRateJSON`: `enabled`, `maxKBPS`, a daily time window and days | Documented |
 | Encryption | Partly | `isEncrypted` only; the password is never in the plan | Documented |
 | Network conditions | Yes | `includeWiFiNetworks`, `excludedWiFiNetworkNames`, network interface fields | Documented |
 | Power and performance | Yes | `pauseOnBattery`, `preventSleep`, `wakeForBackup`, `cpuUsage`, `threadCount` | Documented |
 | Snapshots | Yes | `useAPFSSnapshots` | Documented |
 | Notifications and reports | Yes | `notifyOnError`, `notifyOnSuccess`, `noBackupsAlertDays`, `emailReportJSON` (SMTP settings) | Documented |
-| Pre- and post-backup scripts | Probably | Arq runs pre- and post-backup scripts (release notes 7.0.0.47, 7.52); their field is not in the documented plan sample, so where they are stored is Unverified | Documented |
+| Pre- and post-backup scripts | Probably | Arq runs pre- and post-backup scripts (release notes 7.52; a preflight script since 7.0.0.47); the documented plan sample has no script field | Documented that they exist; where they are stored Unverified |
 
 ### Differences from Svalbard's model
 
@@ -227,8 +227,9 @@ illustrative; the categories depend on Svalbard's model.
 
 - The plan's fields rest on Arq's documentation, not on the developer's
   `backupplan.json`, which is encrypted.
-- The documentation's plan sample is from Arq 7.3.1; later versions added
-  settings, such as storage budgets, whose fields it does not show.
+- The documentation's plan sample is from Arq 7.3.1 and is incomplete: it
+  has no budget field, though budgets existed then, and later versions may
+  have added more.
 - The format of the file selections export is unknown.
 - One backup set, on S3, was inspected; a local or NAS set was not.
 
