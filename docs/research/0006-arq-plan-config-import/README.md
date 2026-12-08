@@ -22,9 +22,10 @@ Arq's backup data. Ticket: [#6](https://github.com/frippz/Svalbard/issues/6).
   `arq7restore/Arq7BackupRecord.m`.
 - A sample the developer provided: `backupconfig.json`, `backupfolders.json`
   and `backupplan.json`, copied from the top level of one Arq 7 backup set
-  on Amazon S3. The files are not committed: they hold the computer's name
-  and the plan's UUID, and the ticket commits a sample only with the
-  developer's agreement.
+  on Amazon S3. The developer did not sanitise the copies: they hold the
+  computer's name and the plan's UUID. So the findings report only their
+  encoding and key names, never a value, and the files are not committed;
+  the ticket commits a sample only with the developer's agreement.
 
 ## Assumptions
 
@@ -35,8 +36,8 @@ Arq's backup data. Ticket: [#6](https://github.com/frippz/Svalbard/issues/6).
 ## Method
 
 Desk research of the sources above, then a read-only inspection of the
-sample on the developer's Mac (macOS 27.2.1, Python 3.12), outside the repository. For
-each file:
+sample on the developer's Mac (macOS 27.2.1, Python 3.12, the system
+`xxd`), outside the repository. For each file:
 
 ```sh
 head -c 4 <file> | xxd               # ARQO marks an encrypted Arq object
@@ -52,17 +53,18 @@ encryption password or any credential, as the ticket requires.
 ### Where configuration lives
 
 - A backup set holds `backupconfig.json`, `backupfolders.json`,
-  `backupfolders/<folder UUID>/backupfolder.json` and the backup records.
-  **Documented** by the data format page.
-- A backup set also holds a top-level `backupplan.json`. **Verified**: the
-  sample has one. The data format page does not list it.
+  `backupplan.json`, `backupfolders/<folder UUID>/backupfolder.json` and the
+  backup records. **Documented** by the data format page, which lists
+  `backupplan.json` but does not describe its format or encryption.
+- The top-level `backupplan.json` exists. **Verified**: the sample has one.
 - Each backup record embeds a copy of the plan as `backupPlanJSON`, in
   old-style property list syntax, inside a record that is LZ4-compressed
   and optionally encrypted. **Documented**.
 - Adopting a backup set on a new computer reads "the backup plan
   information from the backup set" and makes it an active plan.
-  **Documented** (Moving to a new computer). So the backup set carries the
-  whole plan, apart from what adoption asks for again.
+  **Documented** (Moving to a new computer). That suggests the backup set
+  carries the whole plan, apart from what adoption asks for again.
+  **Unverified**.
 - Where Arq keeps its active plans on the Mac is not documented.
   **Unverified**; not inspected, since the ticket excludes reading the
   installation.
@@ -144,14 +146,14 @@ with the encryption password when the set is encrypted.
 | Retention | Yes | `retainHours`, `retainDays`, `retainWeeks`, `retainMonths`, `retainAll`, `keepDeletedFiles` | Documented |
 | Storage class | Yes, per folder | `backupFolderPlansByUUID[].blobStorageClass`; not `backupconfig.json`, where it is unused | Documented |
 | Destination | Partly | The plan holds only `storageLocationId`; the destination's type and name show in `arqc stats`. Bucket, endpoint and credentials are not in the backup set and should never be imported from it | Documented; credentials Unverified |
-| Storage budget | Not found | No budget field in the documented plan | Unverified |
+| Storage budget | Probably | Arq has a "Limit storage used" budget on the Retention tab since 7.24.1 (release notes); its field is not in the documented plan sample, so where it is stored is Unverified | Documented |
 | Bandwidth limit | Yes | `transferRateJSON`: `enabled`, `maxKBPS`, a daily time window and days | Documented |
 | Encryption | Partly | `isEncrypted` only; the password is never in the plan | Documented |
 | Network conditions | Yes | `includeWiFiNetworks`, `excludedWiFiNetworkNames`, network interface fields | Documented |
 | Power and performance | Yes | `pauseOnBattery`, `preventSleep`, `wakeForBackup`, `cpuUsage`, `threadCount` | Documented |
 | Snapshots | Yes | `useAPFSSnapshots` | Documented |
 | Notifications and reports | Yes | `notifyOnError`, `notifyOnSuccess`, `noBackupsAlertDays`, `emailReportJSON` (SMTP settings) | Documented |
-| Pre- and post-backup scripts | Not found | Not in the documented plan | Unverified |
+| Pre- and post-backup scripts | Probably | Arq runs pre- and post-backup scripts (release notes 7.0.0.47, 7.52); their field is not in the documented plan sample, so where they are stored is Unverified | Documented |
 
 ### Differences from Svalbard's model
 
@@ -166,23 +168,25 @@ importer must decide on, not decisions.
   folders may become one plan with two destinations.
 - **Retention is per-bucket counts.** Arq keeps the latest backup per hour,
   day, week and month for a number of each, plus `retainAll`. Restic,
-  Rustic and Kopia express keep-hourly, keep-daily, keep-weekly and
-  keep-monthly much the same way, but their rules for which snapshot each
-  bucket keeps are not proven equal to Arq's. **Unverified**.
+  Rustic and Kopia are believed to express keep-hourly, keep-daily,
+  keep-weekly and keep-monthly much the same way, but their rules for which
+  snapshot each bucket keeps are not proven equal to Arq's. **Unverified**.
 - **Exclusions.** Arq has wildcard and regular expression excludes and
-  per-path deselections relative to each folder. Engines' exclude syntax
-  (glob, gitignore style) may not express every regular expression.
-- **Storage class is per folder.** Arq sets it per folder within one plan;
-  Svalbard's hot/cold repository idea in the scope sets it per repository.
+  per-path deselections relative to each folder. An engine whose excludes
+  are glob patterns may not express every regular expression.
+  **Unverified**.
+- **Storage class is per folder.** Arq sets it per folder within one plan.
+  If Svalbard sets it per repository or destination, as the scope's hot/cold
+  repository question suggests, one Arq plan may need several.
 - **Scheduling conditions.** Wi-Fi network rules, battery, a daily pause
   window and "start when volume is connected" may have no Svalbard
   counterpart yet.
-- **Bandwidth.** Arq limits by a time window; engines limit by a fixed rate
-  per run.
+- **Bandwidth.** Arq limits the rate within a daily time window; an engine
+  may offer only a fixed rate per run. **Unverified**.
 - **E-mail reports.** Svalbard's scope has native notifications, not SMTP.
-- **Arq-only settings.** `chunkerVersion`, `useBuzhash`, `threadCount`,
-  `cpuUsage` and the Arq 5 migration flags describe Arq's engine and have no
-  meaning for another engine.
+- **Arq-only settings.** The plan's `useBuzhash`, `threadCount`, `cpuUsage`
+  and Arq 5 migration flags, and the backup set's `chunkerVersion`, describe
+  Arq's engine and have no meaning for another engine.
 
 ### Importer report sketch
 
@@ -201,8 +205,8 @@ Translated
 Partly translated
   Exclusions: 12 of 14 rules; 2 regular expressions have no equivalent:
     /\.tmp\d+$/ in "Documents"
-  Storage class: Arq set "Glacier" for 1 of 3 folders; Svalbard uses one
-    storage class per destination: STANDARD
+  Storage class: Arq set "Glacier" for 1 of 3 folders; this destination
+    uses one storage class: STANDARD
 
 Needs your input
   Destination: Arq stores no bucket or credentials in the plan. Choose a
@@ -216,15 +220,15 @@ Not supported
 ```
 
 Every line names the Arq value, what Svalbard did with it, and, for a
-partial or unsupported one, why. The importer saves this report with the
-new plan.
+partial or unsupported one, why. The plan names and values are
+illustrative; the categories depend on Svalbard's model.
 
 ## Limitations
 
 - The plan's fields rest on Arq's documentation, not on the developer's
   `backupplan.json`, which is encrypted.
-- The documentation's plan sample is from Arq 7.3.1; later versions may
-  have added fields, such as budgets or scripts, that it does not show.
+- The documentation's plan sample is from Arq 7.3.1; later versions added
+  settings, such as storage budgets, whose fields it does not show.
 - The format of the file selections export is unknown.
 - One backup set, on S3, was inspected; a local or NAS set was not.
 
@@ -233,8 +237,8 @@ new plan.
 - Does an unencrypted backup set store `backupplan.json` in plain JSON?
 - What format does the file selections export use, and does it carry
   exclusions?
-- Does Arq 7 have storage budgets or pre- and post-backup scripts, and
-  where are they stored?
+- Where does a current plan store its storage budget and pre- and
+  post-backup scripts?
 - Is an importer that asks for the Arq encryption password acceptable, or
   should it read only unencrypted sources such as the file selections
   export?
@@ -244,7 +248,7 @@ new plan.
 - An importer can read a whole plan only from the backup set, and for an
   encrypted set only with the Arq encryption password. That needs the
   decryption in the data format page, which arq_restore implements under a
-  BSD-style licence.
+  BSD-style licence (its README).
 - Without the password, only the file selections export and `arqc`'s
   summary are readable: folders, perhaps exclusions, and a summary of the
   schedule.
