@@ -2,7 +2,7 @@
 # Carries out the approved Glacier Deep Archive experiment of
 # https://github.com/frippz/Svalbard/issues/8 with restic 0.20.0: setup,
 # backup, retrieval, verified restore and teardown, one command per step of
-# the plan. The README next to this folder says in which order to run them.
+# the plan. The README in the parent folder says in which order to run them.
 #
 # Run from the repository root:
 #   docs/research/0002-glacier-restic/scripts/glacier.sh [--apply] <command> [args]
@@ -17,7 +17,9 @@
 # from the repository:
 #   SVALBARD_AWS_PROFILE  the local AWS profile that creates and deletes the
 #                         resources and assumes the experiment's role
-#   SVALBARD_AWS_REGION   the region the developer chose for the experiment
+#   SVALBARD_AWS_REGION   the region the developer chose for the experiment,
+#                         one the account uses for nothing else, so the bill
+#                         shows the experiment's cost alone
 # Optional: SVALBARD_COST_LIMIT (USD, default 2), SVALBARD_SESSION_SECONDS
 # (lifetime of the role's credentials, default 3600).
 #
@@ -56,7 +58,7 @@ dataset_limit=$((1024 * mib)) # the plan refuses more than 1 GiB in total
 cost_limit=${SVALBARD_COST_LIMIT:-2}
 # Standard retrievals take up to 12 hours and Bulk up to 48
 # (https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects-retrieval-options.html);
-# restic's own default timeout is 24h.
+# restic's own default timeout is 24h (README, restic's cold storage support).
 timeout_standard=13h
 timeout_bulk=49h
 
@@ -130,7 +132,7 @@ begin_log() { # name
   log="$results/$(date -u +%Y%m%dT%H%M%SZ)-$1.log"
   $apply || { log=/dev/null; return; }
   exec > >(tee -a "$log") 2>&1
-  say "$(date -u +%FT%TZ) $cmd $*"
+  say "$(date -u +%FT%TZ) $1"
 }
 
 scrub() (
@@ -143,10 +145,11 @@ scrub() (
   find "$results" -type f -name '*.log' -print0 | S_BUCKET=$BUCKET S_ACCOUNT=$ACCOUNT \
     S_REGION=$REGION S_HOME=$HOME S_HOST=$(hostname) S_SHORT=$(hostname -s) S_USER=$(id -un) \
     xargs -0 perl -pi -e '
-      s/\Q$ENV{S_BUCKET}\E/<bucket>/g; s/\Q$ENV{S_ACCOUNT}\E/<account>/g;
-      s/\Q$ENV{S_REGION}\E/<region>/g; s/\Q$ENV{S_HOME}\E/<home>/g;
-      s/\Q$ENV{S_HOST}\E/<host>/g; s/\Q$ENV{S_SHORT}\E/<host>/g;
-      s/\Q$ENV{S_USER}\E/<user>/g'
+      # An empty pattern would reuse the last match, so skip empty values.
+      for my $v (["S_BUCKET", "<bucket>"], ["S_ACCOUNT", "<account>"], ["S_REGION", "<region>"],
+                 ["S_HOME", "<home>"], ["S_HOST", "<host>"], ["S_SHORT", "<host>"], ["S_USER", "<user>"]) {
+        my $s = $ENV{$v->[0]}; s/\Q$s\E/$v->[1]/g if length $s;
+      }'
 )
 
 # --- state and credentials ----------------------------------------------
@@ -179,9 +182,12 @@ as_role() {
     die "could not assume $ROLE_NAME"
   # shellcheck disable=SC2086
   set -- $creds "$@"
-  # A background run execs, so that stopping its process stops restic.
-  [ "${AS_ROLE_EXEC:-}" = 1 ] && exec env AWS_ACCESS_KEY_ID="$1" AWS_SECRET_ACCESS_KEY="$2" \
-    AWS_SESSION_TOKEN="$3" AWS_DEFAULT_REGION="$REGION" "${@:4}"
+  # A background run is a subshell that execs, so that stopping its process
+  # stops restic; exporting keeps the secrets out of any argument list.
+  if [ "${AS_ROLE_EXEC:-}" = 1 ]; then
+    export AWS_ACCESS_KEY_ID=$1 AWS_SECRET_ACCESS_KEY=$2 AWS_SESSION_TOKEN=$3 AWS_DEFAULT_REGION=$REGION
+    shift 3; exec "$@"
+  fi
   AWS_ACCESS_KEY_ID=$1 AWS_SECRET_ACCESS_KEY=$2 AWS_SESSION_TOKEN=$3 \
     AWS_DEFAULT_REGION=$REGION "${@:4}"
 }
@@ -205,10 +211,34 @@ limited() { # seconds command...
     sleep 5; waited=$((waited + 5))
   done
   if kill -0 "$pid" 2>/dev/null; then
-    kill -INT "$pid"; sleep 30; kill -KILL "$pid" 2>/dev/null
-    wait "$pid"; echo "stopped after ${limit}s"; return 124
+    stop "$pid"; echo "stopped after ${limit}s"; return 124
   fi
   wait "$pid"
+}
+
+# Stops a background process: INT, which restic handles, then KILL if it is
+# still running after 30 seconds.
+stop() { # pid
+  local waited=0
+  kill -INT "$1" 2>/dev/null
+  while kill -0 "$1" 2>/dev/null && [ $waited -lt 30 ]; do sleep 1; waited=$((waited + 1)); done
+  kill -KILL "$1" 2>/dev/null
+  wait "$1"
+}
+
+# Runs a restic command that may wait hours for retrievals, again with fresh
+# credentials each time the role's ran out, up to 60 times. Returns its exit.
+until_done() { # restic arguments...
+  local attempt=1 rc run="$state/run.log"
+  $apply || { restic_ "$@"; echo "   rerun with fresh credentials while they expire"; return; }
+  while :; do
+    say "run $attempt at $(date -u +%FT%TZ), fresh credentials"
+    restic_ "$@" 2>&1 | tee "$run"
+    rc=${PIPESTATUS[0]}; echo "exit $rc"
+    [ "$rc" = 0 ] && return 0
+    grep -q -i -e ExpiredToken -e 'token.*expired' "$run" && [ $attempt -lt 60 ] || return "$rc"
+    attempt=$((attempt + 1))
+  done
 }
 
 check_repo() { # name
@@ -271,7 +301,7 @@ setup() {
     openssl rand -base64 32 >"$state/password" && chmod 0600 "$state/password"
   fi
   begin_log setup
-  # us-east-1 refuses a location constraint naming itself.
+  # us-east-1 takes no location constraint (unverified).
   if [ "$REGION" = us-east-1 ]; then admin s3api create-bucket --bucket "$BUCKET"
   else admin s3api create-bucket --bucket "$BUCKET" --create-bucket-configuration "LocationConstraint=$REGION"; fi || die "create-bucket failed"
   admin s3api put-bucket-tagging --bucket "$BUCKET" --tagging 'TagSet=[{Key=svalbard-experiment,Value=0002}]' || die "tagging failed"
@@ -289,9 +319,13 @@ setup() {
     --max-session-duration 43200 --tags Key=svalbard-experiment,Value=0002 || die "create-role failed"
   admin iam put-role-policy --role-name "$ROLE_NAME" --policy-name svalbard-0002 --policy-document "$policy" || die "put-role-policy failed"
   say "Verify: no versioning, no Object Lock"
-  admin s3api get-bucket-versioning --bucket "$BUCKET"
-  if $apply && admin s3api get-object-lock-configuration --bucket "$BUCKET"; then die "the bucket has Object Lock"; fi
-  say "setup done; IAM changes can take a few seconds to reach S3"
+  if $apply; then
+    [ -z "$(admin s3api get-bucket-versioning --bucket "$BUCKET" --query Status --output text | grep -v None)" ] ||
+      die "the bucket has versioning"
+    admin s3api get-object-lock-configuration --bucket "$BUCKET" 2>&1 | grep -q ObjectLockConfigurationNotFoundError ||
+      die "the bucket may have Object Lock"
+  fi
+  say "setup done; if the first call as the role is refused, wait a minute for IAM and rerun it (unverified)"
 }
 
 backup() { # repository
@@ -305,7 +339,7 @@ backup() { # repository
   restic_ $class backup --tag first "$data/$1" || die "backup failed"
   restic_ snapshots
   if [ "$1" = lifecycle ]; then
-    say "Adds a lifecycle rule moving lifecycle/data/ to DEEP_ARCHIVE; transitions run asynchronously, usually within a day or two"
+    say "Adds a lifecycle rule moving lifecycle/data/ to DEEP_ARCHIVE; rules run daily and asynchronously, so check with status"
     admin s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" --lifecycle-configuration \
       '{"Rules":[{"ID":"svalbard-0002","Status":"Enabled","Filter":{"Prefix":"lifecycle/data/"},"Transitions":[{"Days":0,"StorageClass":"DEEP_ARCHIVE"}]}]}' ||
       die "lifecycle rule failed"
@@ -327,7 +361,7 @@ list_status() { # prefix; runs with the role's credentials
       case $class in
         GLACIER | DEEP_ARCHIVE)
           printf '%s\t%s\t%s\n' "$key" "$class" \
-            "$(aws s3api head-object --bucket "$BUCKET" --key "$key" --query Restore --output text)" ;;
+            "$(aws s3api head-object --bucket "$BUCKET" --key "$key" --query Restore --output text || echo HEAD-FAILED)" ;;
         *) printf '%s\t%s\t-\n' "$key" "$class" ;;
       esac
     done
@@ -343,10 +377,12 @@ inspect() { # repository
   $apply || { as_role aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$1/"; return; }
   local types="$state/$1-pack-types" listing="$state/$1-status" bad=0 key class type
   # restic marks a pack holding tree blobs as metadata and keeps it STANDARD.
-  for id in $(restic_ list index); do
-    restic_ cat index "$id" | jq -r '.packs[] | "\(.id) \(.blobs[0].type)"'
+  local ids id
+  ids=$(restic_ list index) && [ -n "$ids" ] || die "could not list the index"
+  for id in $ids; do
+    restic_ cat index "$id" | jq -r '.packs[] | "\(.id) \(.blobs[0].type)"' || die "could not read index $id"
   done >"$types"
-  status "$1" >"$listing"
+  status "$1" >"$listing" && [ -s "$listing" ] || die "could not list the repository's objects"
   while IFS=$'\t' read -r key class _; do
     case $key in
       */data/*) type=$(awk -v id="${key##*/}" '$1 == id {print $2}' "$types") ;;
@@ -362,9 +398,13 @@ inspect() { # repository
   key=$(awk -F'\t' '$2 == "DEEP_ARCHIVE" {print $1; exit}' "$listing")
   if [ -n "$key" ]; then
     say "Plain read of $key (expected to fail with InvalidObjectState)"
-    as_role aws s3api get-object --bucket "$BUCKET" --key "$key" --range bytes=0-0 /dev/null && bad=1
+    as_role aws s3api get-object --bucket "$BUCKET" --key "$key" --range bytes=0-0 /dev/null 2>&1 |
+      tee /dev/stderr | grep -q InvalidObjectState || { echo "UNEXPECTED: the read did not fail with InvalidObjectState"; bad=1; }
+  else
+    echo "UNEXPECTED: no DEEP_ARCHIVE object"; bad=1
   fi
-  [ $bad = 0 ] && say "inspect: as expected" || say "inspect: NOT as expected; see above"
+  [ $bad = 0 ] || die "inspect: NOT as expected; see above"
+  say "inspect: as expected"
 }
 
 # Step 3: what works while the data is archived, without s3-restore.
@@ -397,15 +437,16 @@ restore() { # repository plain|one|all
     return
   fi
   rm -rf "$target"; mkdir -p "$target"
-  local snap start run="$state/restore-run.log" rc=1 attempt=1
+  local snap start run="$state/restore-run.log" rc
   snap=$(restic_ snapshots --tag first --json | jq -r '.[0].id // empty') && [ -n "$snap" ] || die "no first snapshot"
   say "before:"; cold "$1"
   start=$(date +%s)
   case $mode in
-    plain) limited 600 restic_ restore "$snap" --target "$target"; echo "exit $?" ;;
+    # Expected to fail or be stopped: what the user sees is the result.
+    plain) limited 600 restic_ restore "$snap" --target "$target"; echo "exit $?"; rc=0 ;;
     one)
       # shellcheck disable=SC2086
-      RESTIC_FEATURES=s3-restore restic_ $opts restore "$snap" --include large.bin --target "$target"; echo "exit $?" ;;
+      RESTIC_FEATURES=s3-restore until_done $opts restore "$snap" --include large.bin --target "$target"; rc=$? ;;
     all)
       say "first run, stopped 2 minutes after the warm-up starts"
       # shellcheck disable=SC2086
@@ -414,21 +455,15 @@ restore() { # repository plain|one|all
       while kill -0 $pid 2>/dev/null && ! grep -q 'warming up' "$run" && [ $waited -lt 1800 ]; do
         sleep 10; waited=$((waited + 10))
       done
-      sleep 120; kill -INT $pid 2>/dev/null; wait $pid; cat "$run"
+      grep -q 'warming up' "$run" || echo "UNEXPECTED: no warm-up message before the stop"
+      sleep 120; stop $pid; echo "first run exit $?"; cat "$run"
       say "after the stop:"; cold "$1"
-      # Reruns only when the role's credentials ran out during the wait.
-      while [ $attempt -le 60 ]; do
-        say "run $attempt at $(date -u +%FT%TZ), fresh credentials"
-        # shellcheck disable=SC2086
-        RESTIC_FEATURES=s3-restore restic_ $opts restore "$snap" --target "$target" 2>&1 | tee "$run"
-        rc=${PIPESTATUS[0]}; echo "exit $rc"
-        [ "$rc" = 0 ] && break
-        grep -q -i -e ExpiredToken -e 'token.*expired' "$run" || break
-        attempt=$((attempt + 1))
-      done ;;
+      # shellcheck disable=SC2086
+      RESTIC_FEATURES=s3-restore until_done $opts restore "$snap" --target "$target"; rc=$? ;;
   esac
   say "elapsed $(($(date +%s) - start)) s"
   say "after:"; cold "$1"
+  [ "$rc" = 0 ] || die "restore failed with exit $rc"
 }
 
 # Step 7: restored files against the source, then check --read-data.
@@ -452,7 +487,8 @@ verify() { # repository [one|all]
   local tier=Standard timeout=$timeout_standard
   [ "$1" = bulk ] && { tier=Bulk; timeout=$timeout_bulk; }
   # shellcheck disable=SC2086
-  RESTIC_FEATURES=s3-restore restic_ $(cold_restore_opts "$tier" "$timeout") check --read-data; echo "exit $?"
+  RESTIC_FEATURES=s3-restore until_done $(cold_restore_opts "$tier" "$timeout") check --read-data ||
+    die "check --read-data failed"
 }
 
 # Step 8: forget the first snapshot and prune cacheable packs only. Run it
@@ -465,10 +501,11 @@ prune() {
   restic_ unlock
   local snap='<first>'
   $apply && { snap=$(restic_ snapshots --tag first --json | jq -r '.[0].id // empty') && [ -n "$snap" ] || die "no first snapshot"; }
-  # forget needs an ID: with only --tag and no keep policy it removes nothing.
-  restic_ forget "$snap"; echo "exit $?"
-  restic_ prune --repack-cacheable-only --dry-run -v; echo "exit $?"
-  restic_ prune --repack-cacheable-only -v; echo "exit $?"
+  # forget needs an ID: with only --tag and no keep policy it removes
+  # nothing (Verified locally, README Method).
+  restic_ forget "$snap" || die "forget failed"
+  restic_ prune --repack-cacheable-only --dry-run -v || die "prune --dry-run failed"
+  restic_ prune --repack-cacheable-only -v || die "prune failed"
   status core
 }
 

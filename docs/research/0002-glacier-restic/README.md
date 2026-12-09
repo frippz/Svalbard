@@ -67,7 +67,8 @@ Desk research only: restic's and minio-go's source at the pinned revisions,
 AWS's documentation and price list. No AWS resource was created. The scripts
 were run as dry runs, and their local parts (download, dataset, the
 restore-include and verification logic, forget by ID and
-`prune --repack-cacheable-only`) against a local restic repository, on macOS
+`prune --repack-cacheable-only`) against a local restic repository, where
+`forget --tag first` without a keep policy refused to remove anything, on macOS
 27.2.1 (arm64) with restic 0.20.0, jq 1.8.2 and bash 3.2.57.
 
 ### The live experiment's scripts
@@ -150,6 +151,19 @@ the 40 KB overhead is about 0.25 % of the data. **Documented**.
   archived object, which keeps its storage class
   ([archived objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/archived-objects.html)).
   **Documented**.
+- **Integrity verification while archived.** Only what HEAD and LIST show
+  can be checked without a retrieval: that every expected object exists,
+  with its size and storage class
+  ([archived objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/archived-objects.html)).
+  Reading the content, the only way to detect corruption, needs a retrieval
+  in Flexible Retrieval and Deep Archive, and a per-GB retrieval charge in
+  Instant Retrieval. **Documented**. With restic and Deep Archive, `check`
+  without `--read-data` verifies the Standard metadata and that each
+  indexed pack exists with the right size
+  ([checker.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/checker.go#L188-L245)),
+  while `check --read-data` warms up and reads every data pack (see
+  [restic's cold storage support](#restics-cold-storage-support)).
+  **Documented**; #8 steps 3 and 7 test both.
 - **Minimum duration charges.** Deleting or overwriting an object before
   the minimum is charged pro rata for the remaining days, also for objects a
   lifecycle rule moved there
@@ -293,8 +307,8 @@ can build without a third-party SDK
 
 US East (N. Virginia) prices from the Price List, publication 2026-11-29,
 for a restic repository of 100 GB (about 6,400 packs) and 1 TB (about
-65,500 packs); every figure in USD. **Documented** (price list); the pack
-counts are estimates.
+65,500 packs); every figure in USD. The prices are **Documented** (price
+list); the figures are computed from them with estimated pack counts.
 
 | | Instant Retrieval | Flexible Retrieval | Deep Archive |
 | --- | --- | --- | --- |
@@ -324,8 +338,9 @@ the $2 limit; #8's own estimate for the approved region is about $0.21.
 
 ## Limitations
 
-- Nothing here ran against AWS; every restic and AWS behaviour above is
-  Documented or Unverified until #8 runs the scripts.
+- Nothing here ran against AWS; every AWS behaviour above, and every
+  restic behaviour except the locally verified prune, is Documented or
+  Unverified until #8 runs the scripts.
 - `glacier.sh` was exercised only in dry runs and in its local parts; the
   AWS calls, `inspect`'s classification and the resume loop are untested.
 - Prices come from the price list for a reference region; the experiment's
