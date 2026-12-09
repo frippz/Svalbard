@@ -173,7 +173,7 @@ admin() { x aws --profile "${SVALBARD_AWS_PROFILE:-<profile>}" --region "$REGION
 # Runs a command with fresh temporary credentials of the experiment's role,
 # so restic and the checks below have only the role's permissions.
 as_role() {
-  if ! $apply; then echo "   would run as the role: $*"; return 0; fi
+  if ! $apply; then echo "   would run as the role: ${RESTIC_FEATURES:+RESTIC_FEATURES=$RESTIC_FEATURES }$*"; return 0; fi
   local creds
   creds=$(aws --profile "$SVALBARD_AWS_PROFILE" --region "$REGION" sts assume-role \
     --role-arn "$ROLE_ARN" --role-session-name svalbard-0002 \
@@ -320,10 +320,14 @@ setup() {
   admin iam put-role-policy --role-name "$ROLE_NAME" --policy-name svalbard-0002 --policy-document "$policy" || die "put-role-policy failed"
   say "Verify: no versioning, no Object Lock"
   if $apply; then
-    [ -z "$(admin s3api get-bucket-versioning --bucket "$BUCKET" --query Status --output text | grep -v None)" ] ||
-      die "the bucket has versioning"
-    admin s3api get-object-lock-configuration --bucket "$BUCKET" 2>&1 | grep -q ObjectLockConfigurationNotFoundError ||
-      die "the bucket may have Object Lock"
+    # Under pipefail a failing aws call fails a pipeline even when grep
+    # matches, so each output is captured first and searched afterwards.
+    local reply
+    reply=$(admin s3api get-bucket-versioning --bucket "$BUCKET" --query Status --output text) ||
+      die "could not read the bucket's versioning"
+    [ "$reply" = None ] || die "the bucket has versioning: $reply"
+    reply=$(admin s3api get-object-lock-configuration --bucket "$BUCKET" 2>&1) && die "the bucket has Object Lock"
+    grep -q ObjectLockConfigurationNotFoundError <<<"$reply" || die "could not read the bucket's Object Lock: $reply"
   fi
   say "setup done; if the first call as the role is refused, wait a minute for IAM and rerun it (unverified)"
 }
@@ -398,8 +402,10 @@ inspect() { # repository
   key=$(awk -F'\t' '$2 == "DEEP_ARCHIVE" {print $1; exit}' "$listing")
   if [ -n "$key" ]; then
     say "Plain read of $key (expected to fail with InvalidObjectState)"
-    as_role aws s3api get-object --bucket "$BUCKET" --key "$key" --range bytes=0-0 /dev/null 2>&1 |
-      tee /dev/stderr | grep -q InvalidObjectState || { echo "UNEXPECTED: the read did not fail with InvalidObjectState"; bad=1; }
+    local reply
+    reply=$(as_role aws s3api get-object --bucket "$BUCKET" --key "$key" --range bytes=0-0 /dev/null 2>&1)
+    echo "$reply"
+    grep -q InvalidObjectState <<<"$reply" || { echo "UNEXPECTED: the read did not fail with InvalidObjectState"; bad=1; }
   else
     echo "UNEXPECTED: no DEEP_ARCHIVE object"; bad=1
   fi
@@ -551,8 +557,11 @@ teardown() {
     say "$ROLE_NAME is missing or not tagged svalbard-experiment=0002; left untouched"
   fi
   say "Verify:"
-  admin s3api head-bucket --bucket "$BUCKET" 2>&1 | grep -q 404 && echo "bucket gone" || { echo "BUCKET STILL EXISTS"; ok=0; }
-  admin iam get-role --role-name "$ROLE_NAME" 2>&1 | grep -q NoSuchEntity && echo "role gone" || { echo "ROLE STILL EXISTS"; ok=0; }
+  local reply
+  reply=$(admin s3api head-bucket --bucket "$BUCKET" 2>&1)
+  grep -q 404 <<<"$reply" && echo "bucket gone" || { echo "BUCKET STILL EXISTS: $reply"; ok=0; }
+  reply=$(admin iam get-role --role-name "$ROLE_NAME" 2>&1)
+  grep -q NoSuchEntity <<<"$reply" && echo "role gone" || { echo "ROLE STILL EXISTS"; ok=0; }
   [ $ok = 1 ] || die "teardown incomplete; rerun it"
   mv "$state/state.env" "$state/state.env.torn-down-$(date -u +%Y%m%dT%H%M%SZ)"
 }
