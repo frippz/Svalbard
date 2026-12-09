@@ -559,9 +559,9 @@ teardown() {
   say "Verify:"
   local reply
   reply=$(admin s3api head-bucket --bucket "$BUCKET" 2>&1)
-  grep -q 404 <<<"$reply" && echo "bucket gone" || { echo "BUCKET STILL EXISTS: $reply"; ok=0; }
+  grep -q "(404)" <<<"$reply" && echo "bucket gone" || { echo "BUCKET STILL EXISTS: $reply"; ok=0; }
   reply=$(admin iam get-role --role-name "$ROLE_NAME" 2>&1)
-  grep -q NoSuchEntity <<<"$reply" && echo "role gone" || { echo "ROLE STILL EXISTS"; ok=0; }
+  grep -q NoSuchEntity <<<"$reply" && echo "role gone" || { echo "ROLE STILL EXISTS: $reply"; ok=0; }
   [ $ok = 1 ] || die "teardown incomplete; rerun it"
   mv "$state/state.env" "$state/state.env.torn-down-$(date -u +%Y%m%dT%H%M%SZ)"
 }
