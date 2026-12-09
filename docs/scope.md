@@ -54,8 +54,9 @@ either.
 
 These are hypotheses for research and domain modelling, not decisions:
 
-- Which backup engine: Rustic, Restic or Kopia. Rustic leads because of its
-  hot/cold repository support for archival storage.
+- Which backup engine: Rustic, Restic or Kopia. Restic leads, as
+  [ADR 0002](adr/0002-restic-engine.md) proposes: Rustic cuts resource
+  forks, and Kopia drops extended attributes.
 - Whether a backup plan (a selection of files and exclusion rules) is
   separate from its destinations, each with its own schedule, retention and
   storage settings.

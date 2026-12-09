@@ -1,8 +1,10 @@
 ---
-status: proposed
+status: superseded by ADR-0002
 ---
 
 # Drive rustic, writing restic-format repositories
+
+Superseded by [ADR-0002](0002-restic-engine.md): rustic 0.12.0 cuts resource forks to 4 KiB.
 
 Svalbard needs an established engine that keeps backups recoverable without
 Svalbard and that works with S3 Glacier Deep Archive, whose objects need a
