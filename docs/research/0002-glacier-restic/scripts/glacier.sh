@@ -24,7 +24,8 @@
 # (lifetime of the role's credentials, default 3600).
 #
 # State (bucket and role names, the repository password) lives in
-# out/state/, results in out/results/; both are gitignored. Every command
+# out/state/, results in out/results/; both are gitignored. It replaces the
+# bucket, account, region, user and host
 # names in the logs only when run as "glacier.sh scrub", after the last
 # command finishes: rewriting a log another tab still writes would cut it.
 set -uo pipefail
@@ -567,7 +568,7 @@ teardown() {
 }
 
 case $cmd in
-  scrub) ;;
+  scrub) scrub ;;
   fetch) fetch ;;
   dataset) dataset ;;
   estimate) estimate ;;
