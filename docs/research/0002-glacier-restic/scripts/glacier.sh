@@ -229,7 +229,7 @@ stop() { # pid
 # Runs a restic command that may wait hours for retrievals, again with fresh
 # credentials each time the role's ran out, up to 60 times. Returns its exit.
 until_done() { # restic arguments...
-  local attempt=1 rc run="$state/run.log"
+  local attempt=1 rc run="$state/run-$$.log" # per process, so repositories can run in parallel
   $apply || { restic_ "$@"; echo "   rerun with fresh credentials while they expire"; return; }
   while :; do
     say "run $attempt at $(date -u +%FT%TZ), fresh credentials"
@@ -443,7 +443,7 @@ restore() { # repository plain|one|all
     return
   fi
   rm -rf "$target"; mkdir -p "$target"
-  local snap start run="$state/restore-run.log" rc
+  local snap start run="$state/first-run-$1.log" rc
   snap=$(restic_ snapshots --tag first --json | jq -r '.[0].id // empty') && [ -n "$snap" ] || die "no first snapshot"
   say "before:"; cold "$1"
   start=$(date +%s)
