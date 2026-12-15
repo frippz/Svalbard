@@ -102,7 +102,7 @@ home names.
 
 Run on 2026-12-15 on a Mac with Apple silicon (M2 Max), macOS 27.3, with
 restic 0.20.0, rustic 0.12.0 (both verified against the pinned SHA-256
-values) the system's OpenSSH 10.6p1, jq 1.8.2 and OpenSSL 4.1.1. The plain
+values), the system's OpenSSH 10.6p1, jq 1.8.2 and OpenSSL 4.1.1. The plain
 directory was a folder under `out/`; the mounted location was a 4 GiB
 APFS sparse disk image attached at `out/mnt/local`; the SFTP location was a
 folder under `out/` served by the script's `sshd` on `127.0.0.1:22722`,

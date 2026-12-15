@@ -588,6 +588,7 @@ mount_guards() {
   start_backup read-only || bad=1
   if ! force_unmount; then
     echo "could not unmount $DIR; the read-only guard is untested"
+    echo "ACTION: once $DIR is unmounted, restore its mode with: chmod $mode $DIR"
     wait_for "$BG_PID" 300; return 1
   fi
   wait_for "$BG_PID" 300; rc=$?
