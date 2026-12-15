@@ -25,8 +25,8 @@
 #
 # State (bucket and role names, the repository password) lives in
 # out/state/, results in out/results/; both are gitignored. Every command
-# first scrubs earlier results of the bucket, account, region, user and host
-# names; run "glacier.sh scrub" before copying the last results anywhere.
+# names in the logs only when run as "glacier.sh scrub", after the last
+# command finishes: rewriting a log another tab still writes would cut it.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -566,7 +566,6 @@ teardown() {
   mv "$state/state.env" "$state/state.env.torn-down-$(date -u +%Y%m%dT%H%M%SZ)"
 }
 
-scrub
 case $cmd in
   scrub) ;;
   fetch) fetch ;;
