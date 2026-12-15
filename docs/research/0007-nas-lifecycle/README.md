@@ -25,6 +25,8 @@ Ticket: [#7](https://github.com/frippz/Svalbard/issues/7).
   whose dry-run, confirmation and log-scrubbing pattern the script follows.
 - The engines' own `--help` output, and the `diskutil`, `hdiutil`, `sshd`
   and `sftp` manual pages of macOS 27.3.
+- OpenSSH's [sshd_config(5)](https://man.openbsd.org/sshd_config#MaxStartups)
+  on `MaxStartups`, read on 2026-12-15.
 
 ## Assumptions
 
@@ -50,8 +52,9 @@ commands. Run from the repository root:
 s=docs/research/0007-nas-lifecycle/scripts/lifecycle.sh
 o=$PWD/docs/research/0007-nas-lifecycle/out
 $s fetch && $s dataset
-$s image attach && $s sftpd start && mkdir -p "$o/sftp"
+$s image attach && $s sftpd start && mkdir -p "$o/dir" "$o/sftp"
 for engine in restic rustic; do
+  $s run $engine "$o/dir"
   $s run $engine "$o/mnt/local"
   $s run $engine "sftp:127.0.0.1:$o/sftp"
 done
@@ -99,41 +102,46 @@ home names.
 
 Run on 2026-12-15 on a Mac with Apple silicon (M2 Max), macOS 27.3, with
 restic 0.20.0, rustic 0.12.0 (both verified against the pinned SHA-256
-values) and the system's OpenSSH 10.6p1. The mounted location was a 4 GiB
+values) the system's OpenSSH 10.6p1, jq 1.8.2 and OpenSSL 4.1.1. The plain
+directory was a folder under `out/`; the mounted location was a 4 GiB
 APFS sparse disk image attached at `out/mnt/local`; the SFTP location was a
 folder under `out/` served by the script's `sshd` on `127.0.0.1:22722`,
-which needs no system setting such as Remote Login. Each engine ran once
-against the disk image, restic once over SFTP and rustic four times over
-SFTP; earlier runs of the script while it was being written are counted
-where they add observations.
+which needs no system setting such as Remote Login. The script ran
+each engine once against the plain directory, twice against the disk image
+and twice over SFTP, and rustic three more times over SFTP; earlier runs
+while the script was being written are counted where they add
+observations.
 
 ## Results
 
 ### Lifecycle
 
-| Step | restic, disk image | restic, SFTP | rustic, disk image | rustic, SFTP |
+| Step | Plain directory, both engines | Disk image, both engines | SFTP, restic | SFTP, rustic |
 | --- | --- | --- | --- | --- |
-| Create, two backups | PASS | PASS | PASS | PASS in 3 of 4 runs |
-| Browse both snapshots | PASS | PASS | PASS | PASS |
-| Restore single files | PASS | PASS | PASS | PASS |
-| Restore whole folders, every checksum | PASS | PASS | PASS | PASS |
-| Interrupted backup, then recovery | PASS | PASS | PASS | PASS |
-| Unavailable destination, then recovery | PASS | PASS | PASS | PASS |
-| `check --read-data` at the end | PASS | PASS | PASS | PASS |
+| Create, two backups | PASS | PASS | PASS | PASS in 4 of 5 runs |
+| Browse both snapshots | PASS | PASS | PASS | PASS in those 4 |
+| Restore single files | PASS | PASS | PASS | PASS in those 4 |
+| Restore whole folders, every checksum | PASS | PASS | PASS | PASS in those 4 |
+| Interrupted backup, then recovery | PASS | PASS | PASS | PASS in those 4 |
+| Unavailable destination, then recovery | not tested: no mount | PASS | PASS | PASS in those 4 |
+| `check --read-data` at the end | PASS | PASS | PASS | PASS in those 4 |
 
-**Verified.** Both engines complete the lifecycle on both stand-ins:
+In the fifth rustic SFTP run, creating the repository failed and every
+later step failed with it (below).
+
+**Verified.** Both engines complete the lifecycle on all three stand-ins:
 every restored file of both snapshots, of a subfolder and of single files,
 including one deleted after the first snapshot, matches its manifest's
 SHA-256, and `check --read-data` passes after all scenarios.
 
 **Verified.** rustic's SFTP backend failed to create the repository in one
-of four runs: the local `sshd` dropped a connection with "drop connection
+of five runs: the local `sshd` dropped a connection with "drop connection
 #10 ... MaxStartups", and rustic stopped with "Creating directory
 `data/ff/` failed". rustic opens many SSH connections at once (24 master
-connections were left running after one run), and OpenSSH's default
-`MaxStartups 10:30:100` starts refusing new unauthenticated connections at
-10. When creation fails, every later step fails with it. restic uses one
-SSH connection and never hit the limit.
+connections were left running after one run). **Documented:** OpenSSH's
+default `MaxStartups 10:30:100` starts refusing new unauthenticated
+connections at 10 (sshd_config(5)). **Verified:** restic uses one SSH
+connection and never hit the limit.
 
 **Verified.** rustic over SFTP leaves an SSH master connection
 (`ControlPersist=yes`) running after each command, 14 to 24 per run, with a
@@ -172,8 +180,8 @@ repository's folders there:
 
 | Engine | Exit | Written into the empty mount point |
 | --- | --- | --- |
-| restic, 3 runs | 0 each time, "snapshot ... saved" | 440 to 460 MiB: data packs, an index and a snapshot file |
-| rustic, 2 runs | 0 once, 1 once ("Not all snapshots were generated successfully!") | 370 to 445 MiB of data packs, with an index and a snapshot file in the run that exited 0 |
+| restic, 4 runs | 0 each time, "snapshot ... saved" | 440 to 465 MiB: data packs, an index and a snapshot file |
+| rustic, 3 runs | 0 once, 1 twice ("Not all snapshots were generated successfully!") | 370 to 445 MiB of data packs, with an index and a snapshot file in the run that exited 0 |
 
 restic reports success even though its snapshot exists only in a stray
 folder on the startup disk; its only complaint is a warning that it could
@@ -195,7 +203,8 @@ With the volume unmounted, the mount point is an empty folder:
 refusal protects only a backup started after the disconnect, and only
 because the repository folder is missing; a backup that creates a
 repository is not stopped: `rustic backup --init` into an empty folder
-created a new repository there and saved its snapshot. The
+created a new repository there and saved its snapshot (a manual probe,
+not part of the script). The
 read-only mount point is the only guard that held while a backup was
 running, and it needs no Svalbard code at run time: the owner of the mount
 point removes its write permission once, while the share is unmounted.

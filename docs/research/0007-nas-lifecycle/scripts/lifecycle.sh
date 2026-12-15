@@ -18,7 +18,8 @@
 #   cleanup <run>              delete the repository of a run in out/state
 #   scrub                      replace user, host and home names in the logs
 #
-# A location is a directory, such as a mounted share, or sftp:<host>:<dir>,
+# A location is a directory, such as the mount point of a share (a folder
+# inside a share is not seen as a mount), or sftp:<host>:<dir>,
 # where host is an ~/.ssh/config alias or 127.0.0.1 for the local sshd. run
 # creates a new folder svalbard-0007-<engine>-<random> in it, with a marker
 # file, and reads and writes nothing else there. cleanup deletes only a
@@ -144,14 +145,14 @@ manifest() { # dir: "sha256  ./path" lines, sorted
 # Compares a restored tree with a manifest and prints every mismatched,
 # missing and unexpected file. Returns 1 if any.
 verify_tree() { # restored-root manifest
-  local got bad
-  got=$(manifest "$1")
+  local got want bad
+  got=$(manifest "$1"); want=$(cat "$2")
   bad=$(awk 'NR == FNR { want[$2] = $1; next }
     { seen[$2] = 1
       if (!($2 in want)) print "UNEXPECTED " $2
       else if (want[$2] != $1) print "MISMATCH " $2 }
-    END { for (p in want) if (!(p in seen)) print "MISSING " p }' "$2" <(echo "$got") | sort)
-  echo "verified $(wc -l <"$2" | tr -d ' ') files from the manifest"
+    END { for (p in want) if (!(p in seen)) print "MISSING " p }' <(echo "$want") <(echo "$got") | sort)
+  echo "verified $(echo "$want" | grep -c .) files from the manifest"
   [ -z "$bad" ] && return 0
   echo "$bad"; return 1
 }
@@ -189,6 +190,7 @@ parse_location() {
     sftp:*:*)
       KIND=sftp; HOST=${1#sftp:}; HOST=${HOST%%:*}; DIR=${1#sftp:"$HOST":}
       case $DIR in /*) ;; *) die "the SFTP directory must be absolute" ;; esac
+      case $DIR in *..* | *' '*) die "the SFTP directory must have no .. and no spaces" ;; esac
       if [ "$HOST" = 127.0.0.1 ]; then
         [ -f "$state/sshd/sshd.pid" ] || die "start the local SFTP server first: sftpd start"
         SSH_CMD="ssh -F none -p $(cat "$state/sshd/port") -i $state/sshd/client_key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$state/sshd/known_hosts -o StrictHostKeyChecking=accept-new 127.0.0.1 -s sftp"
@@ -277,12 +279,19 @@ EOF
 
 # --- making the destination unavailable --------------------------------------
 
-# Cuts the destination under a running backup: force-unmounts a mount, or
-# kills the SSH connections to the SFTP host.
+force_unmount() { diskutil unmount force "$DIR" >/dev/null || umount -f "$DIR"; ! is_mounted "$DIR"; }
+
+# Cuts the destination under the running backup BG_PID: force-unmounts a
+# mount, or kills that engine's own SSH connections: restic's ssh child, and
+# the master connections rustic starts in the run's RUN_XDG.
 cut_destination() {
   case $KIND in
-    mount) diskutil unmount force "$DIR" || umount -f "$DIR" ;;
-    sftp) pkill -u "$(id -u)" -f "^(/usr/bin/)?ssh .*$HOST" ;;
+    mount) force_unmount ;;
+    sftp)
+      local n=0
+      pkill -P "$BG_PID" -f '^(/usr/bin/)?ssh ' && n=1
+      pkill -u "$(id -u)" -f "^(/usr/bin/)?ssh .*-E $RUN_XDG/" && n=1
+      [ $n = 1 ] ;;
     *) return 1 ;;
   esac
 }
@@ -307,7 +316,7 @@ wait_for() { # pid seconds
   wait "$1"
 }
 
-pack_count() { find "$RUN_REPO/data" -type f 2>/dev/null | wc -l | tr -d ' '; }
+pack_count() { [ -n "$RUN_REPO" ] || { echo 0; return; }; find "$RUN_REPO/data" -type f 2>/dev/null | wc -l | tr -d ' '; }
 
 # Starts a backup of new random data in the background and returns once it
 # is under way: a new pack exists, where the repository is visible here, or
@@ -341,7 +350,7 @@ recover() { # name
 new_run() { # engine location
   ENGINE=$1
   case $ENGINE in restic | rustic) ;; *) die "engine must be restic or rustic" ;; esac
-  command -v "$ENGINE" >/dev/null || die "$ENGINE is not in out/bin; run fetch"
+  [ -x "$bin/$ENGINE" ] || die "$ENGINE is not in out/bin; run fetch"
   command -v jq >/dev/null || die "jq is not on PATH"
   [ -d "$data/base" ] || die "no dataset; run dataset"
   parse_location "$2"
@@ -368,6 +377,7 @@ plan() {
   echo "   creates $DIR/$RUN_NAME and writes only there"
   echo "   backs up a copy of $data/base twice, plus up to $((3 * ${SVALBARD_EXTRA_MIB:-512})) MiB of new random data"
   [ "$KIND" = mount ] && echo "   force-unmounts $DIR twice during a backup, and mounts it again"
+  [ "$KIND" = dir ] && echo "   skips the unavailable-destination and mount-guard steps: $DIR is not a mount point; give the mount point itself to run them"
   [ "$KIND" = sftp ] && echo "   kills your ssh connections to $HOST once during a backup"
   echo "   leaves the repository in place; delete it with: lifecycle.sh cleanup $RUN"
 }
@@ -390,7 +400,7 @@ run() { # engine location
   say "$(date -u +%FT%TZ) $RUN, $($ENGINE version 2>/dev/null || $ENGINE --version), macOS $(sw_vers -productVersion)"
   openssl rand -base64 32 >"$RUN_STATE/password" && chmod 0600 "$RUN_STATE/password"
   openssl rand -hex 16 >"$RUN_STATE/marker"
-  printf 'ENGINE=%s\nKIND=%s\nHOST=%s\nDIR=%s\nRUN_NAME=%s\n' "$ENGINE" "$KIND" "$HOST" "$DIR" "$RUN_NAME" >"$RUN_STATE/run.env"
+  printf 'ENGINE=%q\nKIND=%q\nHOST=%q\nDIR=%q\nRUN_NAME=%q\n' "$ENGINE" "$KIND" "$HOST" "$DIR" "$RUN_NAME" >"$RUN_STATE/run.env"
   [ "$ENGINE" = rustic ] && rustic_profile
   rm -rf "$RUN_WORK" && mkdir -p "$RUN_WORK" && cp -R "$data/base/." "$RUN_WORK/"
 
@@ -517,10 +527,12 @@ restore_dirs() {
 }
 
 interrupted() {
-  local before; before=$(e_snapshot_ids | wc -l)
+  local before after
+  before=$(e_snapshot_ids) || return 1
   start_backup interrupted || return 1
   kill -KILL "$BG_PID"; wait "$BG_PID"; echo "backup killed, exit $?"
-  [ "$(e_snapshot_ids | wc -l)" = "$before" ] ||
+  after=$(e_snapshot_ids) || return 1
+  [ "$after" = "$before" ] ||
     { echo "the backup saved its snapshot before the kill; raise SVALBARD_EXTRA_MIB"; return 1; }
   recover interrupted
 }
@@ -550,7 +562,7 @@ strays() {
 # Deletes the stray copy of the run's folder, only while unmounted.
 clear_strays() {
   is_mounted "$DIR" && return 0
-  [ -e "$DIR/$RUN_NAME" ] && rm -rf "${DIR:?}/$RUN_NAME"
+  [ -e "$DIR/$RUN_NAME" ] && rm -rf "${DIR:?}/$RUN_NAME" && echo "deleted the stray $DIR/$RUN_NAME"
   [ -z "$(find "$DIR" -mindepth 1 2>/dev/null)" ] || note "other entries in the mount point" "left in place"
 }
 
@@ -559,8 +571,7 @@ clear_strays() {
 # mount point made read-only underneath.
 mount_guards() {
   local mode bad=0 rc
-  diskutil unmount force "$DIR" >/dev/null || umount -f "$DIR" || return 1
-  is_mounted "$DIR" && { echo "still mounted"; return 1; }
+  force_unmount || { echo "could not unmount $DIR"; return 1; }
   say "unmounted; the mount point is an empty local folder"
   if is_mounted "$DIR"; then note "guard: mount check" "MISSED the unmount"; bad=1
   else note "guard: mount check" "detects it: $DIR has its parent's device"; fi
@@ -571,11 +582,14 @@ mount_guards() {
   note "no guard: backup into the empty mount point" "exit $rc"
   strays; clear_strays
   # Guard: a mount point with no write permission underneath the mount.
-  mode=$(stat -f %Lp "$DIR")
-  chmod a-w "$DIR"
+  mode=$(stat -f %Lp "$DIR") && chmod a-w "$DIR" ||
+    { echo "could not make the mount point $DIR read-only"; return 1; }
   remount || { chmod "$mode" "$DIR"; return 1; }
   start_backup read-only || bad=1
-  diskutil unmount force "$DIR" >/dev/null || umount -f "$DIR"
+  if ! force_unmount; then
+    echo "could not unmount $DIR; the read-only guard is untested"
+    wait_for "$BG_PID" 300; return 1
+  fi
   wait_for "$BG_PID" 300; rc=$?
   tail -3 "$RUN_STATE/read-only.log"
   note "guard: read-only mount point, backup cut mid-way" "exit $rc"
@@ -585,7 +599,7 @@ mount_guards() {
     note "guard: read-only mount point" "nothing was written into the mount point"
   fi
   clear_strays
-  chmod "$mode" "$DIR"
+  is_mounted "$DIR" || chmod "$mode" "$DIR" || { echo "could not restore the mode of $DIR"; bad=1; }
   remount || return 1
   recover read-only || bad=1
   [ $bad = 0 ]
