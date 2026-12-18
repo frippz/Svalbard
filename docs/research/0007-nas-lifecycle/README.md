@@ -7,9 +7,9 @@ local disk and a NAS, over a mounted SMB share and over SFTP, including an
 interrupted backup and an unavailable destination? And how do we stop a
 backup from writing into the empty local mount-point folder that a
 disconnected NAS share leaves behind? This document answers both for local
-stand-ins and provides the script that the gated NAS run
-[#12](https://github.com/frippz/Svalbard/issues/12) reuses unchanged.
-Ticket: [#7](https://github.com/frippz/Svalbard/issues/7).
+stand-ins and, with the same script, for a [NAS](#nas-run).
+Tickets: [#7](https://github.com/frippz/Svalbard/issues/7) and
+[#12](https://github.com/frippz/Svalbard/issues/12).
 
 ## Sources
 
@@ -37,10 +37,10 @@ Ticket: [#7](https://github.com/frippz/Svalbard/issues/7).
 - Force-unmounting a volume during a backup stands in for a share that
   drops, and killing the SSH client stands in for an SFTP connection that
   drops. A real SMB disconnect can behave differently, for example by
-  hanging instead of failing; #12 checks that.
+  hanging instead of failing; neither run tested one.
 - The local SFTP server, an `sshd` started as the user on `127.0.0.1`,
   behaves like the NAS's SFTP server for these steps, apart from limits on
-  concurrent connections (see Results).
+  concurrent connections (see [Lifecycle](#lifecycle)).
 
 ## Method
 
@@ -111,6 +111,23 @@ each engine once against the plain directory, twice against the disk image
 and twice over SFTP, and rustic three more times over SFTP; earlier runs
 while the script was being written are counted where they add
 observations.
+
+For [#12](https://github.com/frippz/Svalbard/issues/12) the unchanged script
+ran on 2026-12-15 and 2026-12-18 from the same Mac, with macOS 27.3 and the
+same engine versions, against a dedicated, empty test share on a Synology
+NAS. Each engine ran once over SMB, with the share mounted by the user at a
+folder in the home directory, and once over SFTP, through an `~/.ssh/config`
+alias with key authentication:
+
+```sh
+$s --apply run <engine> <mount point of the share>
+$s --apply run <engine> sftp:<alias>:/<share>
+```
+
+Over SFTP to a NAS the script cannot see the repository's packs, so it
+interrupts and cuts the backup in steps 8 and 9 after 3 seconds
+(`SVALBARD_KILL_AFTER`) instead of at the first new pack. The two rustic
+runs ran at the same time, each in its own repository.
 
 ## Results
 
@@ -209,33 +226,79 @@ read-only mount point is the only guard that held while a backup was
 running, and it needs no Svalbard code at run time: the owner of the mount
 point removes its write permission once, while the share is unmounted.
 
-**Unverified.** That a share mounted by the user over a read-only mount
-point behaves the same way: the stand-in mounted a disk image there; #12
-checks the SMB mount.
+The same guards held against a real SMB mount: see [NAS run](#nas-run).
+
+### NAS run
+
+| Step | SMB, restic | SMB, rustic | SFTP, restic | SFTP, rustic |
+| --- | --- | --- | --- | --- |
+| Create, two backups, browse | PASS | PASS | PASS | PASS |
+| Restore files and folders, every checksum | PASS | PASS | PASS | PASS |
+| Interrupted backup, then recovery | PASS | PASS | PASS | PASS |
+| Unavailable destination, then recovery | PASS | PASS | PASS | PASS |
+| Guards, then recovery | PASS, recovery by hand | PASS | no mount | no mount |
+| `check --read-data` at the end | PASS, by hand | PASS | PASS | PASS |
+
+**Verified.** The lifecycle proven locally holds on the NAS for both engines
+over both transports.
+
+**Verified.** The main risk is real on an SMB mount. Force-unmounting the
+share during a backup left both engines writing into the empty mount point
+on the startup disk:
+
+| Engine | Exit | Written into the empty mount point |
+| --- | --- | --- |
+| restic | 0, "snapshot ... saved" | 444 MiB: data packs, an index and a snapshot file |
+| rustic | 1, "Not all snapshots were generated successfully!" | 428 MiB of data packs |
+
+**Verified.** The guards behaved as on the disk image, with both engines:
+the mount check and the marker file detected the unmounted share; a backup
+started without a guard was refused (restic exit 10, rustic exit 1) and
+wrote nothing; and with a read-only mount point, a backup cut mid-way failed
+with exit 1 and wrote nothing into it. The user could mount the share over
+the read-only mount point without changing its mode.
+
+**Verified.** Over SFTP, killing the SSH connections failed the backup with
+exit 1 for both engines. rustic's SFTP backend worked with the
+`~/.ssh/config` alias and did not hit a connection limit in its one run; it
+left 24 SSH master connections running.
+
+**Verified.** After a forced unmount, macOS did not mount the share again by
+itself: in the longest observed wait it was still unmounted after more than
+10 minutes.
+
+**Verified.** The restic SMB run's script process ended during a three-day
+pause, while it waited for the last remount. The steps left, the recovery
+after the read-only guard and `check --read-data`, were then run by hand
+with the script's restic commands on the same repository: `check` failed
+with exit 11 on the 65-hour-old lock, `unlock` removed it, and `check`, a
+new backup, `check` and `check --read-data` passed.
+
+**Verified.** All four test repositories were deleted, the SFTP ones through
+the SMB mount after the same marker check that `cleanup` does. The share was
+empty afterwards, and the test user, who has no access to any other shared
+folder, saw its home folder unchanged in a listing taken before and after.
 
 ## Limitations
 
-- No NAS was used: the SMB and SFTP runs on the NAS are open and belong to
-  [#12](https://github.com/frippz/Svalbard/issues/12), which reuses this
-  script against the approved test location.
-- A force-unmounted disk image is not a dropped SMB connection. smbfs may
-  hang, retry or return different errors, and macOS may remount the share
-  on its own.
-- The local SFTP server is OpenSSH with its defaults; the NAS's SFTP server
-  may have other connection limits.
-- The interruption and cut points are the first new pack; other points,
-  such as during index or snapshot writes, were not targeted.
-- rustic's SFTP backend was not tried with an `~/.ssh/config` alias, which
-  the NAS run uses.
+- The NAS run covers one NAS and one run per engine and transport. One
+  rustic run over SFTP does not rule out the connection failure seen
+  locally in one of five.
+- A forced unmount, of a disk image or an SMB share, is not a dropped
+  network connection, and neither is a killed SSH client. **Unverified:**
+  smbfs or the SFTP client may then hang, retry or return different errors,
+  and macOS may remount the share on its own.
+- The interruption and cut points are the first new pack, or 3 seconds into
+  the backup over SFTP to the NAS; other points, such as during index or
+  snapshot writes, were not targeted.
 
 ## Open questions
 
-- The SMB run on the NAS: lifecycle, unavailable share and the guards
-  against a real SMB mount (#12).
-- The SFTP run on the NAS for both engines, including whether rustic's
-  connection count hits the NAS server's limits (#12).
-- Whether macOS remounts a dropped SMB share at the same mount point, and
-  how a backup behaves while it does.
+- How a backup behaves when the network or the NAS itself drops an SMB
+  share, whether macOS then remounts it at the same mount point, and how a
+  backup behaves while it does.
+- Whether rustic's connection count can hit the NAS server's limits over
+  more runs.
 
 ## Implications
 
@@ -258,10 +321,6 @@ checks the SMB mount.
 
 ## Next steps
 
-- Run [#12](https://github.com/frippz/Svalbard/issues/12): the same script
-  over the NAS's SMB share and SFTP. Delete each run's repository with
-  `cleanup` before the next: a run left 1.2 to 1.8 GB here, and the test
-  share has a 10 GB quota.
 - A ticket for the app's mount guard: the mount check and marker before
   and after each backup, and how Svalbard prepares a read-only mount point.
 - Record in ADR 0002's consequences, if it is accepted, that restic
