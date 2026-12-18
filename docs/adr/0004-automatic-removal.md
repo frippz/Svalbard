@@ -1,0 +1,25 @@
+---
+status: accepted
+---
+
+# Remove old snapshots automatically, within limits
+
+After a backup, Svalbard removes the snapshots that the backup set's
+retention rules no longer keep, then the oldest ones until it is within
+budget. The user approves the rules and budget once. Stricter ones show what
+would go and need a new approval. Every removal is logged.
+
+- The latest snapshot is never removed.
+- If removal cannot reach the budget, the budget removes nothing and
+  Svalbard alerts the user. Snapshots share unchanged data, so [Arq's
+  rule](https://www.arqbackup.com/documentation/arq7/English.lproj/createBackupPlan.html)
+  of deleting until under the limit could erase the history and still miss
+  it.
+- Retention [counts only periods that have a
+  snapshot](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/060_forget.rst),
+  so a long break does not age out old backups. Arq uses [time
+  windows](https://www.arqbackup.com/documentation/arq7/English.lproj/createBackupPlan.html),
+  so imported rules keep a different set.
+- In Deep Archive, neither retention nor budget removes a snapshot until 180
+  days after its backup finished. AWS [bills that minimum
+  anyway](../research/0002-glacier-restic/README.md#what-each-storage-class-needs).

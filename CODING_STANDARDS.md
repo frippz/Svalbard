@@ -66,7 +66,8 @@ Besides code that does the wrong thing, review looks first for these:
   did not choose for that operation, or writes to a mount point whose
   volume is not mounted.
 - A destructive operation, such as prune or forget, runs without an
-  explicit user action or leaves no log entry.
+  explicit user action or approved retention rules and budget, or leaves no
+  log entry.
 - A credential, encryption password or Keychain item reaches a log, an
   error message, an exported configuration or a command line visible to
   other processes.

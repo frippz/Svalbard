@@ -4,7 +4,36 @@ Svalbard's domain terms. Use these words in code, documentation, issues and
 pull requests. The rules for adding a term are in
 [`domain-modeling`](.agents/skills/domain-modeling/GLOSSARY-FORMAT.md).
 
-No terms are resolved yet. Candidate terms, such as backup plan,
-destination, repository and snapshot, are settled through domain modelling
-during the feasibility research, as the [scope](docs/scope.md#open-questions)
-says.
+## Language
+
+**Backup plan**:
+A named selection of files and folders to back up, with its exclusion rules.
+_Avoid_: job, profile
+
+**Destination**:
+A place where backups are stored, such as a disk, a NAS share or an S3
+bucket.
+_Avoid_: target, storage location
+
+**Backup set**:
+What one backup plan keeps at one destination, with its own schedule,
+retention rules, budget and storage class.
+_Avoid_: archive, plan destination
+
+**Repository**:
+The encrypted store that holds the snapshots of exactly one backup set.
+_Avoid_: vault
+
+**Snapshot**:
+A backup plan's files as they were at one point in time, kept in a backup
+set. The file system's own kind is always called an "APFS snapshot".
+_Avoid_: backup record, version
+
+**Retention rules**:
+How many hourly, daily, weekly and monthly snapshots a backup set keeps.
+_Avoid_: thinning
+
+**Budget**:
+The most a backup set may store, as an estimated monthly storage cost on S3
+or a size elsewhere.
+_Avoid_: cap, quota

@@ -82,7 +82,9 @@ request says. Code and configuration must not make them false either.
 - Prefer least-privilege access: the narrowest credentials, entitlements
   and filesystem access that work.
 - Make destructive maintenance operations, such as pruning or deleting
-  snapshots, explicit, confirmed and logged.
+  snapshots, explicit, confirmed and logged. Approving a backup set's
+  retention rules and budget confirms the removals they make; each removal
+  is still logged.
 
 ## Scope and sources
 
