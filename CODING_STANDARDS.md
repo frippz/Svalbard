@@ -41,7 +41,7 @@ Otherwise it is marked "unverified".
 ## Technology and code
 
 - Swift 6 language mode with complete strict concurrency, SwiftUI, and
-  Apple frameworks. The app targets macOS 26.
+  Apple frameworks. The app targets macOS 27.
 - No third-party dependencies, Swift packages included, until a ticket or
   ADR shows the need. A backup engine is chosen only by an accepted ADR.
 - `Svalbard.xcodeproj` is committed and uses synchronized folders, so
