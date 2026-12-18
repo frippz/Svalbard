@@ -59,6 +59,7 @@ CASES = [
     (REFUSED, "git status # a comment does not continue \\\ngit commit -n"),
     (REFUSED, "git commit -m 'fix #31' \\\n  -n"),
     (REFUSED, 'git commit -m "fix #31" \\\n  -n'),
+    (REFUSED, 'git commit -m "$(echo "fix #31")" \\\n  -n'),
     (ALLOWED, "git commit -m x # note \\\nsed -n 1p f"),
     (ALLOWED, "git push \\\n  -u origin agent/1-x"),
 
@@ -78,6 +79,11 @@ CASES = [
     (ALLOWED, 'git commit -m "docs: x\n\ngit push --no-verify is blocked"'),
     (REFUSED, 'echo "`echo \\`git push --no-verify\\``"'),
     (ALLOWED, 'n="$(git grep -c -- --no-verify)"'),
+    (REFUSED, "git push origin $(basename -- x) --no-verify"),
+    (REFUSED, "git submodule foreach -- git push --no-verify"),
+    (REFUSED, "out=\"`git commit -m \\\"a; b\\\" -n`\""),
+    (REFUSED, "diff <(git log) <(git push --no-verify)"),
+    (REFUSED, "# don't\nout=$(git push --no-verify)\n# isn't"),
     # Deep nesting must not take exponential time.
     (ALLOWED, "echo " + "$(" * 200),
     (ALLOWED, 'eval "$(' * 50 + "date" + ')"' * 50),
@@ -86,6 +92,10 @@ CASES = [
     (REFUSED, 'eval "git push --no-verify"'),
     (REFUSED, 'eval "cd x; git" push --no-verify'),
     (ALLOWED, 'eval "git push"'),
+
+    # Quotes inside quotes.
+    (REFUSED, "bash -c 'git commit -m '\\''fix it'\\'' -n'"),
+    (REFUSED, "bash -c 'git config '\\''core.hooksPath'\\'' /dev/null'"),
 
     # Redirections.
     (REFUSED, "git push --no-verify>/dev/null"),
@@ -100,6 +110,9 @@ CASES = [
     (ALLOWED, "git config core.hooksPath 2>/dev/null || true"),
     (ALLOWED, "p=$(git config core.hooksPath 2>/dev/null)"),
     (ALLOWED, "[ $(git config core.hooksPath 2>/dev/null) = .githooks ]"),
+    (ALLOWED, "[ `git config core.hooksPath 2>/dev/null` = .githooks ]"),
+    (ALLOWED, "(git config core.hooksPath 2>/dev/null)"),
+    (ALLOWED, "git config core.hooksPath >$(mktemp $(echo x y))"),
     (ALLOWED, "git config core.hooksPath 2>$(echo x y)"),
     (REFUSED, "git config core.hooksPath ')'"),
     (REFUSED, "git config core.hooksPath ''"),

@@ -6,7 +6,6 @@
 # Configured in .claude/settings.json. Python because the repo has no Node,
 # and macOS ships python3 with the Xcode command line tools. Its cases are in
 # scripts/test-claude-guard.py.
-import functools
 import json
 import re
 import sys
@@ -15,23 +14,19 @@ command = (json.load(sys.stdin).get("tool_input") or {}).get("command") or ""
 
 QUOTES = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
 WORD = rf"""(?:{QUOTES}|[^\s;&|<>'"\\])+"""
-# A redirection with its target, but not the <( or >( of a process substitution.
-# The target leaves out a ) that closes a subshell or substitution.
-REDIRECTION = (
-    r"\d*(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&?)(?!\()[ \t]*"
-    rf"""(?:\$\([^()]*\)|{QUOTES}|[^\s;&|<>'"\\()])*"""
-)
+REDIRECTION = rf"\d*(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&?)[ \t]*(?:{WORD})?"
 TOKEN = re.compile(rf"({REDIRECTION})|(&&|\|\||[;|&\n])|{WORD}")
-QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)\"""")
-# A word up to the ) or backtick, outside quotes, that closes a subshell or
-# substitution. A backtick before a letter opens one instead.
-UNCLOSED = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|[^'")`]|`(?=\w))*""")
-# What decides whether a backslash at the end of a line continues it.
-CONTINUATION = re.compile(rf"(?<![^\s;&|()])#[^\n]*|{QUOTES}", re.S)
+QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)""")
+# A word up to the ), outside quotes, that closes a subshell.
+UNCLOSED = re.compile(rf"""(?:{QUOTES}|[^'")\\])*""")
 # A heredoc operator and its delimiter, but not a <<< here-string.
 HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s;&|<>()'"`\\])+)""")
-SUBSTITUTION = re.compile(r"""\\.|`((?:\\.|[^`\\])*)`|\$\(|'[^']*'|\"""", re.S)
-PAREN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([()])""", re.S)
+# What matters when looking for substitutions: escapes and continued lines,
+# single quotes, comments, backticks, the openers of substitutions, and the
+# characters that change the nesting.
+SYNTAX = re.compile(
+    r"""\\.|'[^']*'|(?<![^\s;&|()])\#[^\n]*|`((?:\\.|[^`\\])*)`|[$<>]\(|["()]""", re.S
+)
 # A shell that may read commands from a heredoc, so not one that only runs a
 # script file, such as `bash -x build.sh`. It ignores quotes, for `ssh host
 # 'bash -s'`, so prose ending in "bash" also counts; that errs towards checking.
@@ -46,7 +41,7 @@ SHELL_READER = re.compile(
 
 
 class Word(str):
-    """A word without its quotes; `bare` also ends before a closing ) or backtick."""
+    """A word without its quotes; `bare` also ends before a closing )."""
 
     def __new__(cls, raw):
         word = super().__new__(cls, unquote(raw))
@@ -56,8 +51,10 @@ class Word(str):
 
 def unquote(word):
     def strip(match):
-        single, double = match.group(1), match.group(2)
-        return single if single is not None else re.sub(r"\\(.)", r"\1", double)
+        single, double, escaped = match.groups()
+        if double is not None:
+            return re.sub(r"\\(.)", r"\1", double)
+        return single if single is not None else escaped
 
     return QUOTED.sub(strip, word)
 
@@ -75,42 +72,45 @@ def simple_commands(text):
     return commands
 
 
-def join_lines(text):
-    """The text with its continued lines joined, except in comments, which a
-    backslash does not continue, and in single quotes."""
-    def join(match):
-        if match.group(0)[0] in "#'":
-            return match.group(0)
-        return re.sub(r"\\(.)", lambda m: "" if m[1] == "\n" else m[0], match.group(0), flags=re.S)
+def split_substitutions(text, start=0, heredoc=False):
+    """The text without comments and with its continued lines joined and each
+    substitution replaced by $_, the scripts in those substitutions, and where
+    it ends: at the ) that closes it, when `start` is not 0.
 
-    return CONTINUATION.sub(join, text)
-
-
-def substitutions(text, heredoc=False):
-    """The commands in $(...) and backticks that the shell runs: not those in
-    single quotes, except in the body of an unquoted heredoc, where quotes are
-    plain text."""
-    found = []
-    double_quoted = False
-    position = 0
-    while match := SUBSTITUTION.search(text, position):
+    The body of an unquoted heredoc has substitutions, but no quotes or comments.
+    """
+    kept, scripts = [], []
+    quoted = heredoc
+    depth = 0
+    position = start
+    while match := SYNTAX.search(text, position):
+        kept.append(text[position:match.start()])
         position = match.end()
+        found = match.group(0)
         if match.group(1) is not None:
-            found.append(re.sub(r"\\([`$\\])", r"\1", match.group(1)))
-        elif match.group(0) == "$(":
-            depth, end = 1, len(text)
-            for paren in PAREN.finditer(text, match.end()):
-                depth += {"(": 1, ")": -1}.get(paren.group(1), 0)
-                if depth == 0:
-                    end = paren.start()
-                    break
-            found.append(text[match.end():end])
-            position = end
-        elif match.group(0) == '"':
-            double_quoted = not double_quoted
-        elif match.group(0).startswith("'") and (heredoc or double_quoted):
-            position = match.start() + 1  # An apostrophe, not an opening quote.
-    return found
+            escapes = r'\\([`$\\"])' if quoted and not heredoc else r"\\([`$\\])"
+            scripts.append(re.sub(escapes, r"\1", match.group(1)))
+            found = "$_"
+        elif found == "$(" or (found in ("<(", ">(") and not quoted):
+            position = split_substitutions(text, match.end())[2]
+            scripts.append(text[match.end():position])
+            position += 1
+            found = "$_"
+        elif found == "\\\n" or (found[0] == "#" and not quoted):
+            found = ""
+        elif quoted and found[0] in "'#":  # Plain text: look again after it.
+            position = match.start() + 1
+            found = found[0]
+        elif found == '"':
+            quoted = heredoc or not quoted
+        elif found == "(" and not quoted:
+            depth += 1
+        elif found == ")" and not quoted:
+            if start and not depth:
+                return "".join(kept), scripts, match.start()
+            depth -= 1
+        kept.append(found)
+    return "".join(kept) + text[position:], scripts, len(text)
 
 
 def split_heredocs(text):
@@ -150,7 +150,7 @@ def split_heredocs(text):
         if fed_to_shell:
             scripts.append(body)
         if not re.search(r"""['"\\]""", word):
-            scripts += substitutions(body, heredoc=True)
+            scripts += split_substitutions(body, heredoc=True)[1]
     return kept, scripts
 
 
@@ -166,8 +166,8 @@ COMMIT_LONG_VALUE_OPTIONS = {
 
 
 def program(word):
-    """A command word with any subshell or substitution opener removed."""
-    return word.lstrip("($`{")
+    """A command word with any subshell or group opener removed."""
+    return word.lstrip("({")
 
 
 def is_no_verify(arg):
@@ -194,8 +194,6 @@ def changes_hooks_path(args):
     if args[key] != args[key].bare:  # The command ends at the key: a read.
         return False
     rest = [a for a in args[key + 1:] if not a.startswith("-")]
-    if rest and rest[0].startswith(")") and not rest[0].bare:  # It ends here too.
-        return False
     return bool(rest) and rest[0].bare != ".githooks"
 
 
@@ -218,8 +216,9 @@ def skips_hooks(words):
     if subcommand == "config":
         return changes_hooks_path(args)
     if subcommand != "commit":
-        options = args[:args.index("--")] if "--" in args else args
-        return any(map(is_no_verify, options))
+        end = args.index("--") if "--" in args else len(args)
+        # A command may follow --, as in `git submodule foreach -- git push`.
+        return any(map(is_no_verify, args[:end])) or skips_hooks(args[end + 1:])
 
     i = 0
     while i < len(args):
@@ -261,15 +260,15 @@ ENV_HOOKS_PATH = re.compile(
 )
 
 
-@functools.lru_cache(maxsize=None)  # Nested eval reaches the same script twice a level.
 def script_skips_hooks(text):
     """Checks a script's commands, with those that run from its heredocs and
     substitutions."""
     text, scripts = split_heredocs(text)
-    text = join_lines(text)
-    scripts += substitutions(text)
+    has_hooks_path = bool(ENV_HOOKS_PATH.search(text))
+    text, substituted, _ = split_substitutions(text)
+    scripts += substituted
     return (
-        bool(ENV_HOOKS_PATH.search(text))
+        has_hooks_path
         or any(map(skips_hooks, simple_commands(text)))
         or any(map(script_skips_hooks, scripts))
     )
