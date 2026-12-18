@@ -155,6 +155,7 @@ struct S3AccessKeySettingsTests {
         for message in [loadMessage, saveMessage, removeMessage] {
             #expect(!message.contains(key.id))
             #expect(!message.contains(key.secret))
+            #expect(message.contains("Your files are not affected."))
         }
     }
 
@@ -167,9 +168,10 @@ struct S3AccessKeySettingsTests {
         #expect(await settings.save() == false)
         #expect(settings.saved == .key(id: key.id))
 
-        await settings.remove()
-        #expect(settings.saved == .key(id: key.id))
-        #expect(settings.failure != nil)
+        let removing = S3AccessKeySettings(store: store)
+        await removing.remove()
+        #expect(removing.saved == .key(id: key.id))
+        #expect(removing.failure != nil)
     }
 
     @Test func aKeySavedByAnotherBuildSaysWhereToDeleteIt() async throws {

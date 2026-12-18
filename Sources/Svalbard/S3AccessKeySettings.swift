@@ -20,9 +20,6 @@ final class S3AccessKeySettings {
     var enteredID = ""
     var enteredSecret = ""
 
-    private static let whereItStands =
-        "Your files are not affected, and Settings shows which key is saved now."
-
     private let store: any S3AccessKeyStore
     private let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "credentials")
 
@@ -56,7 +53,7 @@ final class S3AccessKeySettings {
         } catch {
             failure = report(
                 "The access key was not saved.", error,
-                advice: "Unlock your login keychain, then save again. \(Self.whereItStands)")
+                advice: "Unlock your login keychain, then save again.")
             // Show what the Keychain holds now rather than assume it.
             await load()
             return false
@@ -73,7 +70,7 @@ final class S3AccessKeySettings {
         } catch {
             failure = report(
                 "The access key was not removed.", error,
-                advice: "Unlock your login keychain, then remove it again. \(Self.whereItStands)")
+                advice: "Unlock your login keychain, then remove it again.")
             await load()
         }
     }
@@ -103,6 +100,6 @@ final class S3AccessKeySettings {
             ? "A different build of Svalbard saved it. Delete \u{201C}\(KeychainS3AccessKeyStore.label)\u{201D} in Keychain Access."
             : advice
         logger.error("\(what, privacy: .public) Status \(status, privacy: .public): \(reason, privacy: .public)")
-        return "\(what) \(reason) \(advice)"
+        return "\(what) \(reason) Your files are not affected. \(advice)"
     }
 }
