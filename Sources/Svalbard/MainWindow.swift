@@ -11,7 +11,7 @@ struct MainWindow: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 220)
         } detail: {
-            // Clicking below the last row clears a List's selection.
+            // The selection is optional, so the detail needs a fallback.
             let item = selection ?? .backupPlans
             ContentUnavailableView {
                 Label(item.emptyTitle, systemImage: item.symbol)

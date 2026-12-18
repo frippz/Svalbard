@@ -15,7 +15,8 @@ protocol S3AccessKeyStore: Sendable {
 struct KeychainError: Error, Equatable {
     var status: OSStatus
 
-    /// The system's text for the status, which names no item or value.
+    /// The system's text for the status. It is made from the status alone, so
+    /// it cannot contain an item's values.
     var reason: String {
         SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status)"
     }
@@ -25,8 +26,9 @@ struct KeychainError: Error, Equatable {
 /// the password its secret. An actor, so Keychain calls, which can wait on a
 /// system prompt, never run on the main actor.
 ///
-/// Uses the login keychain, which stays on this Mac. The data protection
-/// keychain needs an entitlement that ad-hoc signing cannot carry:
+/// Uses the file-based login keychain, which does not sync through iCloud.
+/// The data protection keychain needs an entitlement authorized by a
+/// provisioning profile, which ad-hoc signing does not have:
 /// https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains
 actor KeychainS3AccessKeyStore: S3AccessKeyStore {
     /// The item's name in Keychain Access.
@@ -39,7 +41,9 @@ actor KeychainS3AccessKeyStore: S3AccessKeyStore {
     }
 
     func savedID() throws -> String? {
-        // Attributes alone never bring up a Keychain prompt.
+        // Settings needs no secret, and reading attributes alone brought up
+        // no prompt for another build's item on macOS 27.3 (a manual check;
+        // unverified as a guarantee).
         try item(returning: kSecReturnAttributes).map(id(of:))
     }
 
@@ -56,7 +60,8 @@ actor KeychainS3AccessKeyStore: S3AccessKeyStore {
             kSecAttrAccount: key.id,
             kSecValueData: Data(key.secret.utf8),
         ]
-        // Updating in place keeps the old key if the save fails.
+        // Update in place: deleting first would lose the old key whenever the
+        // add then failed.
         let updated = SecItemUpdate(query as CFDictionary, values as CFDictionary)
         guard updated == errSecItemNotFound else { return try check(updated) }
 

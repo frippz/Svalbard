@@ -53,7 +53,9 @@ final class S3AccessKeySettings {
         } catch {
             failure = report(
                 "The access key was not saved.", error,
-                advice: "Any key saved before is unchanged. Unlock your login keychain, then save again.")
+                advice: "Unlock your login keychain, then save again.")
+            // Show what the Keychain holds now rather than assume it.
+            await load()
             return false
         }
     }
@@ -89,8 +91,10 @@ final class S3AccessKeySettings {
     private func report(_ what: String, _ error: any Error, advice: String) -> String {
         let reason = (error as? KeychainError)?.reason ?? "Unexpected error."
         let status = (error as? KeychainError)?.status ?? 0
-        // macOS lets only the code identity that created an item delete it,
-        // and every ad-hoc signed build has a new one (Config/Project.xcconfig).
+        // Deleting an item that another ad-hoc signed build saved failed with
+        // this status on macOS 27.3 (a manual check; the rule behind it is
+        // unverified). Every such build has a new identity, as
+        // Config/Project.xcconfig says.
         let advice = status == errSecInvalidOwnerEdit
             ? "A different build of Svalbard saved it. Delete \u{201C}\(KeychainS3AccessKeyStore.label)\u{201D} in Keychain Access."
             : advice

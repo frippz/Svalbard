@@ -78,11 +78,16 @@ private struct S3AccessKeyEntry: View {
             }
         }
         .formStyle(.grouped)
+        // A save cannot be called back once it has started, so the sheet
+        // stays until it ends.
+        .disabled(settings.isWorking)
+        .interactiveDismissDisabled(settings.isWorking)
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }
+                    .disabled(settings.isWorking)
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {

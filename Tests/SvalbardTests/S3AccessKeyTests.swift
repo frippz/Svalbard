@@ -29,8 +29,8 @@ struct KeychainS3AccessKeyStoreTests {
     }
 
     @Test func findsNothingBeforeASave() async throws {
-        // A closure whose only throwing calls are inside macros is not
-        // inferred as throwing, so these are read outside #expect.
+        // Inside #expect, these calls do not compile in this closure with
+        // Xcode 27.3 ("errors thrown from here are not handled").
         try await withStore { store, _ in
             let loaded = try await store.load()
             let id = try await store.savedID()
