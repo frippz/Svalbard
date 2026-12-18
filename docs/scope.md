@@ -26,7 +26,7 @@ either.
 
 - Destinations: local filesystem, NAS (Synology in particular), Amazon S3,
   including the S3 Glacier storage classes with delayed retrieval; more
-  than one destination, each with
+  than one destination, where each backup plan has
   [its own repository](adr/0003-backup-sets.md).
 - Incremental backups, deduplication, compression and client-side
   encryption.
