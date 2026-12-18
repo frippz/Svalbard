@@ -40,7 +40,7 @@ Tickets: [#7](https://github.com/frippz/Svalbard/issues/7) and
   hanging instead of failing; neither run tested one.
 - The local SFTP server, an `sshd` started as the user on `127.0.0.1`,
   behaves like the NAS's SFTP server for these steps, apart from limits on
-  concurrent connections (see Results).
+  concurrent connections (see [Lifecycle](#lifecycle)).
 
 ## Method
 
@@ -285,8 +285,9 @@ folder, saw its home folder unchanged in a listing taken before and after.
   rustic run over SFTP does not rule out the connection failure seen
   locally in one of five.
 - A forced unmount, of a disk image or an SMB share, is not a dropped
-  network connection. smbfs may hang, retry or return different errors, and
-  macOS may remount the share on its own.
+  network connection, and neither is a killed SSH client. **Unverified:**
+  smbfs or the SFTP client may then hang, retry or return different errors,
+  and macOS may remount the share on its own.
 - The interruption and cut points are the first new pack, or 3 seconds into
   the backup over SFTP to the NAS; other points, such as during index or
   snapshot writes, were not targeted.
