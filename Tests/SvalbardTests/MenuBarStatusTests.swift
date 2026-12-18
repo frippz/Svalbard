@@ -46,6 +46,14 @@ struct MenuBarStatusTests {
         ])
     }
 
+    @Test(arguments: [(29, "29%"), (58, "58%"), (120, "100%")] as [(Int64, String)])
+    func percentageIsExactAndCapped(bytesDone: Int64, percentage: String) {
+        let status = MenuBarStatus(activity: .backingUp(.init(
+            plan: "Photos", bytesDone: bytesDone, bytesTotal: 100,
+            minutesLeft: nil, latestVerifiedRestore: nil)))
+        #expect(status.activityDetails(calendar: calendar)[0].hasPrefix("\(percentage) · "))
+    }
+
     @Test func backupOfUnknownSizeHasNoPercentage() {
         let status = MenuBarStatus(activity: .backingUp(.init(
             plan: "Photos", bytesDone: 0, bytesTotal: 0,

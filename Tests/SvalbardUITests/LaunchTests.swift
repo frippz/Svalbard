@@ -44,6 +44,9 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        finder.activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
 
         let extra = app.statusItems["Svalbard"]
         XCTAssertTrue(extra.waitForExistence(timeout: 5))
@@ -54,8 +57,22 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(extra.menuItems["Settings…"].exists)
         XCTAssertTrue(extra.menuItems["Quit Svalbard"].exists)
 
+        extra.menuItems["Pause Backups"].hover()
+        for choice in ["For 1 Hour", "Until Tomorrow", "Until I Resume"] {
+            XCTAssertTrue(extra.menuItems[choice].waitForExistence(timeout: 5), choice)
+            XCTAssertFalse(extra.menuItems[choice].isEnabled, choice)
+        }
+
         extra.menuItems["Open Svalbard"].click()
         XCTAssertTrue(window.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+
+        finder.activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        extra.click()
+        extra.menuItems["Settings…"].click()
+        XCTAssertTrue(app.staticTexts["Amazon S3 Access Key"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
     }
 
     @MainActor

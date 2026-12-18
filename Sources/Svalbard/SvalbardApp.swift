@@ -38,7 +38,8 @@ struct SvalbardApp: App {
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Closing the main window leaves the app running in the menu bar.
-    /// SwiftUI quits it by default, menu bar extra or not.
+    /// Without this it quit, menu bar extra included (seen on macOS 27.3;
+    /// unverified as a guarantee).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }

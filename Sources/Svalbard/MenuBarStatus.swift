@@ -71,8 +71,9 @@ extension MenuBarStatus.RunningBackup {
 
     private func progress(calendar: Calendar) -> String {
         guard bytesTotal > 0 else { return "Calculating size…" }
-        // Rounded down, so an unfinished backup never shows as 100%.
-        let percent = Int(Double(bytesDone) / Double(bytesTotal) * 100)
+        // Rounded down, so an unfinished backup never shows as 100%, and
+        // capped, since files can grow while they are backed up.
+        let percent = min(bytesDone * 100 / bytesTotal, 100)
         let size = ByteCountFormatStyle(style: .file, locale: calendar.locale ?? .current)
         return "\(percent)% · \(bytesDone.formatted(size)) of \(bytesTotal.formatted(size))"
     }
@@ -81,7 +82,8 @@ extension MenuBarStatus.RunningBackup {
 extension MenuBarStatus.WaitingRestore {
     var title: String { "Restoring \(name)" }
 
-    /// Names the weekday, since a Deep Archive restore can take two days.
+    /// Names the weekday, since a Deep Archive restore can take up to 48
+    /// hours (docs/research/0002-glacier-restic/README.md).
     func detail(calendar: Calendar = .current) -> String {
         let ready = readyAt.formatted(
             .menuBar(calendar).weekday(.abbreviated).hour().minute())

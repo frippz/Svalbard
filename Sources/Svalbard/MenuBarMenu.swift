@@ -8,13 +8,15 @@ struct MenuBarMenu: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        // The headings open Svalbard, since macOS draws a row without an
-        // action as faint as a disabled command, whatever its style.
+        // The headings open Svalbard, since a row without an action was drawn
+        // as faint as a disabled command, whatever its style (seen on macOS
+        // 27.3; unverified as a guarantee).
         Button(status.activityTitle, action: openSvalbard)
         ForEach(status.activityDetails(), id: \.self) { Text($0) }
         Divider()
 
-        ForEach(status.problems, id: \.title) { problem in
+        // By position, since two problems or restores may read the same.
+        ForEach(status.problems.enumerated(), id: \.offset) { _, problem in
             Button(action: openSvalbard) {
                 Label {
                     Text(problem.title)
@@ -30,7 +32,7 @@ struct MenuBarMenu: View {
             Divider()
         }
 
-        ForEach(status.waitingRestores, id: \.name) { restore in
+        ForEach(status.waitingRestores.enumerated(), id: \.offset) { _, restore in
             Button(restore.title, action: openSvalbard)
             Text(restore.detail())
             Divider()
@@ -57,8 +59,8 @@ struct MenuBarMenu: View {
             .keyboardShortcut("q")
     }
 
-    /// Activates the app first: it is usually in the background when this
-    /// menu is used, and its window would open behind the active app's.
+    /// Activates the app first, since it is usually in the background when
+    /// this menu is used. The UI tests check that it comes to the front.
     private func openSvalbard() {
         NSApp.activate()
         openWindow(id: SvalbardApp.mainWindowID)
@@ -75,8 +77,10 @@ struct MenuBarGlyph: View {
 }
 
 extension NSImage {
-    /// Not a template image, since macOS would tint the dot too. The handler
-    /// runs at drawing time, so the label colour follows the menu bar.
+    /// Not a template image, since the system ignores a template's colours
+    /// (https://developer.apple.com/documentation/appkit/nsimage/istemplate).
+    /// The label colour is read when the image is drawn, so it can follow the
+    /// menu bar; seen in a dark one on macOS 27.3, unverified in a light one.
     static let menuBarGlyphWithDot: NSImage = {
         let glyph = NSImage(resource: .menuBarGlyph)
         return NSImage(size: glyph.size, flipped: false) { bounds in
