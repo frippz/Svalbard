@@ -50,6 +50,8 @@ says.
 - [WAY_OF_WORKING.md](WAY_OF_WORKING.md): how work moves from idea to merge.
 - [CODING_STANDARDS.md](CODING_STANDARDS.md): how code and docs are written.
 - [GLOSSARY.md](GLOSSARY.md): domain terms.
+- [docs/backup-runner.md](docs/backup-runner.md): the proposed design of how
+  Svalbard drives restic.
 - [docs/adr/](docs/adr/): architecture decisions.
 - [docs/research/](docs/research/README.md): research findings.
 - [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md): labels,
