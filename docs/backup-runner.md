@@ -30,10 +30,9 @@ as unverified until they are.
 
 An operation's file holds what the user asked for, its state, its attempts, the
 process ID and start time of its current run, and its last error. It never holds
-a secret. Each run builds its restic command afresh, from those choices and the current
-settings,
-so recovery from sleep, quit, crash, network loss and restart is one rule:
-**start the operation's next run.** At launch, Svalbard first stops a restic
+a secret. Each run builds its restic command afresh, from those choices and the
+current settings, so recovery from sleep, quit, crash, network loss and restart
+is one rule: **start the operation's next run.** At launch, Svalbard first stops a restic
 process that a crashed Svalbard left running.
 
 One runner owns all operations. It runs one restic process per repository at a
@@ -116,8 +115,9 @@ starts a repair itself.
 rules and budget the user approved. It depends on #26, which changes the
 [safety rule](../AGENTS.md#safety-rules) to allow that. The runner adds:
 
-- It runs only after a backup whose snapshot passed steps 3 and 4. Whether an
-  incomplete backup also counts is an [open question](#open-questions).
+- It runs only after a backup whose snapshot passed steps 3 and 4. What
+  happens after an incomplete backup, or when the destination is full, is an
+  [open question](#open-questions).
 - Each run lists the snapshots and picks what to remove by the rules approved
   at that moment. A saved list would be unsafe to repeat: the rules may have
   changed, and `restic forget` removes nothing if one named snapshot is already
