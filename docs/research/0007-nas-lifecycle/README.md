@@ -267,17 +267,17 @@ left 24 SSH master connections running.
 itself: in the longest observed wait it was still unmounted after more than
 10 minutes.
 
-**Verified.** The restic SMB run's script process ended during a three-day pause, while it
-waited for the last remount. The steps left, the recovery after the
-read-only guard and `check --read-data`, were then run by hand with the
-script's restic commands on the same repository: `check` failed with exit 11
-on the 65-hour-old lock, `unlock` removed it, and `check`, a new backup,
-`check` and `check --read-data` passed.
+**Verified.** The restic SMB run's script process ended during a three-day
+pause, while it waited for the last remount. The steps left, the recovery
+after the read-only guard and `check --read-data`, were then run by hand
+with the script's restic commands on the same repository: `check` failed
+with exit 11 on the 65-hour-old lock, `unlock` removed it, and `check`, a
+new backup, `check` and `check --read-data` passed.
 
-**Verified.** All four test repositories were deleted, the SFTP ones through the SMB mount
-after the same marker check that `cleanup` does. The share was empty
-afterwards, and the test user, who has no access to any other shared folder,
-saw its home folder unchanged in a listing taken before and after.
+**Verified.** All four test repositories were deleted, the SFTP ones through
+the SMB mount after the same marker check that `cleanup` does. The share was
+empty afterwards, and the test user, who has no access to any other shared
+folder, saw its home folder unchanged in a listing taken before and after.
 
 ## Limitations
 
@@ -288,8 +288,8 @@ saw its home folder unchanged in a listing taken before and after.
   network connection. smbfs may hang, retry or return different errors, and
   macOS may remount the share on its own.
 - The interruption and cut points are the first new pack, or 3 seconds into
-  the backup over SFTP to the NAS; other points,
-  such as during index or snapshot writes, were not targeted.
+  the backup over SFTP to the NAS; other points, such as during index or
+  snapshot writes, were not targeted.
 
 ## Open questions
 
