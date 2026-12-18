@@ -2,7 +2,7 @@
 // Svalbard.xcodeproj, so they can carry comments and change in reviewable
 // diffs; target-specific settings are in the target's own file.
 
-MACOSX_DEPLOYMENT_TARGET = 26.0
+MACOSX_DEPLOYMENT_TARGET = 27.0
 SWIFT_VERSION = 6.0
 SWIFT_STRICT_CONCURRENCY = complete
 // No release process yet; a release ticket adds version stamping.

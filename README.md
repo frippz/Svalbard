@@ -4,14 +4,15 @@ A native macOS backup application, planned as a simpler alternative to Arq
 Backup. It is not affiliated with Arq Backup or the Svalbard Global Seed
 Vault.
 
-**Status:** a placeholder app. Nothing backs up yet. The current work is
-technical feasibility research, tracked in the
+**Status:** an app shell. It has a main window with empty views, and
+Settings can store an Amazon S3 access key in the Keychain. Nothing backs up
+yet, and nothing uses the key. Technical feasibility research is tracked in the
 [feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
 what Svalbard is meant to become is in the [product scope](docs/scope.md).
 
 ## Development
 
-Requires macOS 26 and Xcode 26 or later. Open `Svalbard.xcodeproj`, or
+Requires macOS 27 and Xcode 27 or later. Open `Svalbard.xcodeproj`, or
 build from the command line with `scripts/check`. Build settings live in
 [`Config/`](Config/), as [CODING_STANDARDS.md](CODING_STANDARDS.md#technology-and-code)
 says.
