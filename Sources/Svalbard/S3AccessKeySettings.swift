@@ -20,6 +20,9 @@ final class S3AccessKeySettings {
     var enteredID = ""
     var enteredSecret = ""
 
+    private static let whereItStands =
+        "Your files are not affected, and Settings shows which key is saved now."
+
     private let store: any S3AccessKeyStore
     private let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "credentials")
 
@@ -53,7 +56,7 @@ final class S3AccessKeySettings {
         } catch {
             failure = report(
                 "The access key was not saved.", error,
-                advice: "Unlock your login keychain, then save again.")
+                advice: "Unlock your login keychain, then save again. \(Self.whereItStands)")
             // Show what the Keychain holds now rather than assume it.
             await load()
             return false
@@ -70,7 +73,8 @@ final class S3AccessKeySettings {
         } catch {
             failure = report(
                 "The access key was not removed.", error,
-                advice: "It is still in your Keychain. Unlock your login keychain, then remove it again.")
+                advice: "Unlock your login keychain, then remove it again. \(Self.whereItStands)")
+            await load()
         }
     }
 

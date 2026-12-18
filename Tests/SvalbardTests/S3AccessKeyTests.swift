@@ -67,15 +67,17 @@ struct KeychainS3AccessKeyStoreTests {
 private actor FakeStore: S3AccessKeyStore {
     var key: S3AccessKey?
     var error: (any Error)?
+    var failsOnlyChanges: Bool
 
-    init(key: S3AccessKey? = nil, error: (any Error)? = nil) {
+    init(key: S3AccessKey? = nil, error: (any Error)? = nil, failsOnlyChanges: Bool = false) {
         self.key = key
         self.error = error
+        self.failsOnlyChanges = failsOnlyChanges
     }
 
     func savedID() throws -> String? { try load()?.id }
     func load() throws -> S3AccessKey? {
-        if let error { throw error }
+        if let error, !failsOnlyChanges { throw error }
         return key
     }
     func save(_ key: S3AccessKey) throws {
@@ -154,6 +156,20 @@ struct S3AccessKeySettingsTests {
             #expect(!message.contains(key.id))
             #expect(!message.contains(key.secret))
         }
+    }
+
+    @Test func aFailedChangeShowsTheKeyThatIsStillSaved() async {
+        let store = FakeStore(
+            key: key, error: KeychainError(status: errSecAuthFailed), failsOnlyChanges: true)
+        let settings = S3AccessKeySettings(store: store)
+        settings.enteredID = "AKIAOTHERID"
+        settings.enteredSecret = "other"
+        #expect(await settings.save() == false)
+        #expect(settings.saved == .key(id: key.id))
+
+        await settings.remove()
+        #expect(settings.saved == .key(id: key.id))
+        #expect(settings.failure != nil)
     }
 
     @Test func aKeySavedByAnotherBuildSaysWhereToDeleteIt() async throws {
