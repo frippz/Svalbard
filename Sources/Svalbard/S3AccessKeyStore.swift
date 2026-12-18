@@ -29,6 +29,9 @@ struct KeychainError: Error, Equatable {
 /// keychain needs an entitlement that ad-hoc signing cannot carry:
 /// https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains
 actor KeychainS3AccessKeyStore: S3AccessKeyStore {
+    /// The item's name in Keychain Access.
+    static let label = "Svalbard S3 access key"
+
     private let service: String
 
     init(service: String = "se.frodlund.Svalbard.s3-access-key") {
@@ -58,7 +61,7 @@ actor KeychainS3AccessKeyStore: S3AccessKeyStore {
         guard updated == errSecItemNotFound else { return try check(updated) }
 
         var item = query.merging(values) { $1 }
-        item[kSecAttrLabel] = "Svalbard S3 access key"
+        item[kSecAttrLabel] = Self.label
         try check(SecItemAdd(item as CFDictionary, nil))
     }
 

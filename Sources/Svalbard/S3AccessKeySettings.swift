@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import OSLog
+import Security
 
 /// What Settings knows about the S3 access key, and what it can do with it.
 @MainActor @Observable
@@ -88,6 +89,11 @@ final class S3AccessKeySettings {
     private func report(_ what: String, _ error: any Error, advice: String) -> String {
         let reason = (error as? KeychainError)?.reason ?? "Unexpected error."
         let status = (error as? KeychainError)?.status ?? 0
+        // macOS lets only the code identity that created an item delete it,
+        // and every ad-hoc signed build has a new one (Config/Project.xcconfig).
+        let advice = status == errSecInvalidOwnerEdit
+            ? "A different build of Svalbard saved it. Delete \u{201C}\(KeychainS3AccessKeyStore.label)\u{201D} in Keychain Access."
+            : advice
         logger.error("\(what, privacy: .public) Status \(status, privacy: .public): \(reason, privacy: .public)")
         return "\(what) \(reason) \(advice)"
     }

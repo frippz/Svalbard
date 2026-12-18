@@ -155,4 +155,13 @@ struct S3AccessKeySettingsTests {
             #expect(!message.contains(key.secret))
         }
     }
+
+    @Test func aKeySavedByAnotherBuildSaysWhereToDeleteIt() async throws {
+        let store = FakeStore(error: KeychainError(status: errSecInvalidOwnerEdit))
+        let settings = S3AccessKeySettings(store: store)
+        await settings.remove()
+        let message = try #require(settings.failure)
+        #expect(message.contains("Keychain Access"))
+        #expect(message.contains(KeychainS3AccessKeyStore.label))
+    }
 }
