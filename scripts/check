@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The local gate AGENTS.md#the-gate requires, and what CI runs: the Markdown
-# checks, then, unless every changed file is Markdown, the build and the unit tests, and with --ui the UI tests. On success with a clean working tree
-# it records the tree of HEAD where .githooks/pre-push reads it.
+# checks, then, unless every changed file is Markdown, the Claude guard's
+# tests, the build and the unit tests, and with --ui the UI tests. On success
+# with a clean working tree it records the tree of HEAD where
+# .githooks/pre-push reads it.
 #
 #   scripts/check            the full gate
 #   scripts/check --docs     only the Markdown checks
@@ -42,6 +44,9 @@ echo "Gate: Markdown checks"
 python3 scripts/check-docs.py
 
 if ! $docs_only; then
+  echo "Gate: Claude guard tests"
+  python3 scripts/test-claude-guard.py
+
   mkdir -p test-results
 
   # Signing is ad-hoc unless Local.xcconfig sets a team; see

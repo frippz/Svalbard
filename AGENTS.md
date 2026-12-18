@@ -103,10 +103,10 @@ from the change's worktree. The
 returns only the failures, which keeps `xcodebuild` output out of your
 context.
 
-- A change to anything but Markdown: `scripts/check`, which builds the
-  app and runs the unit tests. A change to a view or to launch also needs
-  `scripts/check --ui`, or CI's UI test run when automation mode is not
-  enabled on the machine.
+- A change to anything but Markdown: `scripts/check`, which tests the
+  Claude Code guard, builds the app and runs the unit tests. A change to a
+  view or to launch also needs `scripts/check --ui`, or CI's UI test run
+  when automation mode is not enabled on the machine.
 - A change to what a view shows: also run the app and look at the view in
   both light and dark mode; report what you checked.
 - A research ticket: run its scripts as its contract says, and record the

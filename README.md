@@ -26,7 +26,7 @@ enforce it once per clone:
 git config core.hooksPath .githooks
 ```
 
-Run the gate, which builds the app and runs the
+Run the gate, which tests the Claude Code guard, builds the app and runs the
 unit tests, or only the Markdown checks when only Markdown changed:
 
 ```sh
