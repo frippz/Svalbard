@@ -8,18 +8,18 @@ A backup plan says only what to back up. It can have several destinations,
 and each pairing is a backup set with its own schedule, retention rules,
 budget, storage class and repository. Each is backed up directly from the
 Mac, so a lost or damaged destination cannot affect another. We chose one
-repository per backup set because restic, the engine proposed in [ADR
-0002](0002-restic-engine.md), [locks the whole repository to
-prune](../research/0001-backup-engine-evaluation/README.md#repository-locking-and-concurrent-access),
+repository per backup set because restic, the engine proposed in
+[ADR 0002](0002-restic-engine.md),
+[locks the whole repository to prune](../research/0001-backup-engine-evaluation/README.md#repository-locking-and-concurrent-access),
 and because
 [deduplication](../research/0001-backup-engine-evaluation/README.md#incremental-backup-and-deduplication)
-across a repository would mix [storage
-classes](../research/0002-glacier-restic/README.md#restics-cold-storage-support).
+across a repository would mix
+[storage classes](../research/0002-glacier-restic/README.md#restics-cold-storage-support).
 
 ## Considered options
 
-- **One plan per destination, [as in
-  Arq](../research/0006-arq-plan-config-import/README.md#differences-from-svalbards-model).**
+- **One plan per destination,
+  [as in Arq](../research/0006-arq-plan-config-import/README.md#differences-from-svalbards-model).**
   The same folders must be kept in sync by hand.
 - **Storage class per folder, as in Arq.** Needs several repositories behind
   one backup set. A second plan does the same visibly.
