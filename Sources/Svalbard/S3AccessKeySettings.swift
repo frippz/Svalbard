@@ -97,7 +97,7 @@ final class S3AccessKeySettings {
         // unverified). Every such build has a new identity, as
         // Config/Project.xcconfig says.
         let advice = status == errSecInvalidOwnerEdit
-            ? "A different build of Svalbard saved it. Delete \u{201C}\(KeychainS3AccessKeyStore.label)\u{201D} in Keychain Access."
+            ? "A different build of Svalbard may have saved the key in your Keychain. Delete \u{201C}\(KeychainS3AccessKeyStore.label)\u{201D} in Keychain Access, then try again."
             : advice
         logger.error("\(what, privacy: .public) Status \(status, privacy: .public): \(reason, privacy: .public)")
         return "\(what) \(reason) Your files are not affected. \(advice)"
