@@ -16,21 +16,32 @@ TOKEN = re.compile(
     r"""(&&|\|\||[;|&\n])|(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|'"])+"""
 )
 QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)\"""")
-# The end of a subshell or substitution stuck to a word, outside quotes, with
-# any redirection stuck to it in turn.
-CLOSER = re.compile(r"""[)`]+(?:\d*[<>][^'"]*)?$""")
+# A word up to the ) or backtick, outside quotes, that closes a subshell or
+# substitution. A backtick before a letter opens one instead.
+UNCLOSED = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|[^'")`]|`(?=\w))*""")
 # A heredoc operator and its delimiter, but not a <<< here-string.
 HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s;&|<>()'"`\\])+)""")
 SUBSTITUTION = re.compile(r"\\.|`((?:\\.|[^`\\])*)`|\$\(", re.S)
 PAREN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([()])""", re.S)
+# A shell that may read commands from a heredoc, so not one that only runs a
+# script file, such as `bash -x build.sh`. It ignores quotes, for `ssh host
+# 'bash -s'`, so prose ending in "bash" also counts; that errs towards checking.
+SHELL_READER = re.compile(
+    r"""(?<![\w.-])(?:ba|z)?sh(?![\w./=-])
+    (?!
+        (?: SPACE (?: [-+](?!\w*[cs])\w*[oO] SPACE \w+ | -(?!\w*[csoO])\w+ | --\w[\w-]* ) )*
+        SPACE ["']?(?!/dev/|\d*[<>])[\w.~/$]
+    )""".replace("SPACE", r"(?:[ \t]|\\\n)+"),
+    re.X,
+)
 
 
 class Word(str):
-    """A word without its quotes; `bare` also leaves out a closer stuck to it."""
+    """A word without its quotes; `bare` also ends before a closing ) or backtick."""
 
     def __new__(cls, raw):
         word = super().__new__(cls, unquote(raw))
-        word.bare = unquote(CLOSER.sub("", raw))
+        word.bare = unquote(UNCLOSED.match(raw).group(0))
         return word
 
 
@@ -54,7 +65,8 @@ def simple_commands(text):
 
 
 def substitutions(text):
-    """The commands in $(...) and backticks, where no other quoting applies."""
+    """The commands in $(...) and backticks in the body of an unquoted heredoc,
+    where quotes are plain text."""
     found = []
     for match in SUBSTITUTION.finditer(text):
         if match.group(1) is not None:
@@ -70,33 +82,15 @@ def substitutions(text):
     return found
 
 
-def feeds_shell(before, after, following):
-    """Whether the pipeline around a heredoc operator runs a shell.
-
-    `before` and `after` are the operator's line on either side of it, and
-    `following` is the line after the body, where the pipeline may go on.
-    """
-    parts = [re.split(r"&&|\|\||;", before)[-1], re.split(r"&&|\|\||;", after)[0]]
-    if after.rstrip().endswith("|") or following.lstrip().startswith((")", "}")):
-        parts.append(re.split(r"&&|\|\||;", following)[0])
-    return any(
-        is_shell(word.bare)
-        for part in parts
-        # A quote that opens a substitution closes after the body, not here.
-        for words in simple_commands(re.sub(r"[<>]", " ", part.replace('"$(', " $(")))
-        for word in words
-    )
-
-
 def split_heredocs(text):
-    """The text without its heredoc bodies, and what a shell runs from them.
+    """The text without its heredoc bodies, and the scripts run from them.
 
     Reads lines, not quotes, so that it also finds the heredoc in
     "$(cat <<'EOF' ...)". A << without a closing line is no heredoc, such as
     a shift in $((1 << 2)), and its text stays.
     """
     lines = text.split("\n")
-    kept, run = [], []
+    kept, bodies = [], []
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -107,7 +101,6 @@ def split_heredocs(text):
             kept.append(lines[i])
             line = line[:-1] + lines[i]
             i += 1
-        bodies = []
         for match in HEREDOC.finditer(line):
             tabs, word = match.groups()
             delimiter = re.sub(r"\\(.)", r"\1", unquote(word))
@@ -117,15 +110,17 @@ def split_heredocs(text):
                 None,
             )
             if end is not None:
-                bodies.append((match, "\n".join(lines[i:end])))
+                bodies.append((word, "\n".join(lines[i:end])))
                 i = end + 1
-        following = lines[i] if i < len(lines) else ""
-        for match, body in bodies:
-            if feeds_shell(line[:match.start()], line[match.end():], following):
-                run.append(body)
-            if not re.search(r"""['"\\]""", match.group(2)):
-                run += substitutions(body)
-    return "\n".join(kept), run
+    kept = "\n".join(kept)
+    fed_to_shell = SHELL_READER.search(kept)
+    scripts = []
+    for word, body in bodies:
+        if fed_to_shell:
+            scripts.append(body)
+        if not re.search(r"""['"\\]""", word):
+            scripts += substitutions(body)
+    return kept, scripts
 
 
 # Global git options that take the next word as their value.
@@ -142,10 +137,6 @@ COMMIT_LONG_VALUE_OPTIONS = {
 def program(word):
     """A command word with any subshell or substitution opener removed."""
     return word.lstrip("($`{")
-
-
-def is_shell(word):
-    return bool(re.search(r"(^|/)(ba|z)?sh$", program(word)))
 
 
 def is_no_verify(arg):
@@ -220,7 +211,7 @@ def skips_hooks(words):
 
 def shell_command_skips_hooks(words):
     """Checks the script of `sh -c`, `bash -lc`, `zsh -c` and the like."""
-    if not words or not is_shell(words[0]):
+    if not words or not re.search(r"(^|/)(ba|z)?sh$", program(words[0])):
         return False
     flag = next((i for i, w in enumerate(words) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)), None)
     if flag is None or flag + 1 >= len(words):
@@ -236,11 +227,11 @@ ENV_HOOKS_PATH = re.compile(
 
 def script_skips_hooks(text):
     """Checks a script's commands, with those that run from its heredocs."""
-    text, run = split_heredocs(text)
+    text, scripts = split_heredocs(text)
     return (
         bool(ENV_HOOKS_PATH.search(text))
         or any(map(skips_hooks, simple_commands(text)))
-        or any(map(script_skips_hooks, run))
+        or any(map(script_skips_hooks, scripts))
     )
 
 
