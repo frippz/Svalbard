@@ -112,6 +112,23 @@ and twice over SFTP, and rustic three more times over SFTP; earlier runs
 while the script was being written are counted where they add
 observations.
 
+For [#12](https://github.com/frippz/Svalbard/issues/12) the unchanged script
+ran on 2026-12-15 and 2026-12-18 from the same Mac, with macOS 27.3 and the
+same engine versions, against a dedicated, empty test share on a Synology
+NAS. Each engine ran once over SMB, with the share mounted by the user at a
+folder in the home directory, and once over SFTP, through an `~/.ssh/config`
+alias with key authentication:
+
+```sh
+$s --apply run <engine> <mount point of the share>
+$s --apply run <engine> sftp:<alias>:/<share>
+```
+
+Over SFTP to a NAS the script cannot see the repository's packs, so it
+interrupts and cuts the backup in steps 8 and 9 after 3 seconds
+(`SVALBARD_KILL_AFTER`) instead of at the first new pack. The two rustic
+runs ran at the same time, each in its own repository.
+
 ## Results
 
 ### Lifecycle
@@ -213,14 +230,6 @@ The same guards held against a real SMB mount: see [NAS run](#nas-run).
 
 ### NAS run
 
-[#12](https://github.com/frippz/Svalbard/issues/12) ran the unchanged script
-on 2026-12-15 and 2026-12-18, from the same Mac with the same engine
-versions, against a dedicated, empty test share on a Synology NAS. Each
-engine ran once over each transport: SMB, with the share mounted by the user
-at a folder in the home directory and that mount point given as the
-location, and SFTP, through an `~/.ssh/config` alias with key
-authentication.
-
 | Step | SMB, restic | SMB, rustic | SFTP, restic | SFTP, rustic |
 | --- | --- | --- | --- | --- |
 | Create, two backups, browse | PASS | PASS | PASS | PASS |
@@ -258,15 +267,14 @@ left 24 SSH master connections running.
 itself: in the longest observed wait it was still unmounted after more than
 10 minutes.
 
-The restic SMB run's script process ended during a three-day pause, while it
+**Verified.** The restic SMB run's script process ended during a three-day pause, while it
 waited for the last remount. The steps left, the recovery after the
 read-only guard and `check --read-data`, were then run by hand with the
 script's restic commands on the same repository: `check` failed with exit 11
 on the 65-hour-old lock, `unlock` removed it, and `check`, a new backup,
-`check` and `check --read-data` passed. The two rustic runs ran at the same
-time, each in its own repository.
+`check` and `check --read-data` passed.
 
-All four test repositories were deleted, the SFTP ones through the SMB mount
+**Verified.** All four test repositories were deleted, the SFTP ones through the SMB mount
 after the same marker check that `cleanup` does. The share was empty
 afterwards, and the test user, who has no access to any other shared folder,
 saw its home folder unchanged in a listing taken before and after.
@@ -279,7 +287,8 @@ saw its home folder unchanged in a listing taken before and after.
 - A forced unmount, of a disk image or an SMB share, is not a dropped
   network connection. smbfs may hang, retry or return different errors, and
   macOS may remount the share on its own.
-- The interruption and cut points are the first new pack; other points,
+- The interruption and cut points are the first new pack, or 3 seconds into
+  the backup over SFTP to the NAS; other points,
   such as during index or snapshot writes, were not targeted.
 
 ## Open questions
