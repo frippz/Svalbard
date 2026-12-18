@@ -56,6 +56,10 @@ CASES = [
     (REFUSED, "git \\\n  push --no-verify"),
     (REFUSED, 'git commit -m "a \\\nb" -n'),
     (REFUSED, "echo \\\\\ngit push --no-verify"),
+    (REFUSED, "git status # a comment does not continue \\\ngit commit -n"),
+    (REFUSED, "git commit -m 'fix #31' \\\n  -n"),
+    (REFUSED, 'git commit -m "fix #31" \\\n  -n'),
+    (ALLOWED, "git commit -m x # note \\\nsed -n 1p f"),
     (ALLOWED, "git push \\\n  -u origin agent/1-x"),
 
     # Substitutions in assignments and double quotes.
@@ -72,7 +76,11 @@ CASES = [
     (ALLOWED, "echo \"a\" '$(git push --no-verify)'"),
     (ALLOWED, "git commit -m 'docs: say why `git push --no-verify` is blocked'"),
     (ALLOWED, 'git commit -m "docs: x\n\ngit push --no-verify is blocked"'),
+    (REFUSED, 'echo "`echo \\`git push --no-verify\\``"'),
+    (ALLOWED, 'n="$(git grep -c -- --no-verify)"'),
+    # Deep nesting must not take exponential time.
     (ALLOWED, "echo " + "$(" * 200),
+    (ALLOWED, 'eval "$(' * 50 + "date" + ')"' * 50),
 
     # eval.
     (REFUSED, 'eval "git push --no-verify"'),
@@ -91,6 +99,10 @@ CASES = [
     (ALLOWED, "git config core.hooksPath > /dev/null"),
     (ALLOWED, "git config core.hooksPath 2>/dev/null || true"),
     (ALLOWED, "p=$(git config core.hooksPath 2>/dev/null)"),
+    (ALLOWED, "[ $(git config core.hooksPath 2>/dev/null) = .githooks ]"),
+    (ALLOWED, "git config core.hooksPath 2>$(echo x y)"),
+    (REFUSED, "git config core.hooksPath ')'"),
+    (REFUSED, "git config core.hooksPath ''"),
     (ALLOWED, "git config core.hooksPath .githooks>/dev/null"),
 
     # A heredoc body that is only data.

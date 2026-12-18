@@ -6,20 +6,28 @@
 # Configured in .claude/settings.json. Python because the repo has no Node,
 # and macOS ships python3 with the Xcode command line tools. Its cases are in
 # scripts/test-claude-guard.py.
+import functools
 import json
 import re
 import sys
 
 command = (json.load(sys.stdin).get("tool_input") or {}).get("command") or ""
 
-WORD = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>'"\\])+"""
+QUOTES = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+WORD = rf"""(?:{QUOTES}|[^\s;&|<>'"\\])+"""
 # A redirection with its target, but not the <( or >( of a process substitution.
-REDIRECTION = r"\d*(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&?)(?!\()[ \t]*(?:" + WORD + ")?"
+# The target leaves out a ) that closes a subshell or substitution.
+REDIRECTION = (
+    r"\d*(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&?)(?!\()[ \t]*"
+    rf"""(?:\$\([^()]*\)|{QUOTES}|[^\s;&|<>'"\\()])*"""
+)
 TOKEN = re.compile(rf"({REDIRECTION})|(&&|\|\||[;|&\n])|{WORD}")
 QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)\"""")
 # A word up to the ) or backtick, outside quotes, that closes a subshell or
 # substitution. A backtick before a letter opens one instead.
 UNCLOSED = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|[^'")`]|`(?=\w))*""")
+# What decides whether a backslash at the end of a line continues it.
+CONTINUATION = re.compile(rf"(?<![^\s;&|()])#[^\n]*|{QUOTES}", re.S)
 # A heredoc operator and its delimiter, but not a <<< here-string.
 HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s;&|<>()'"`\\])+)""")
 SUBSTITUTION = re.compile(r"""\\.|`((?:\\.|[^`\\])*)`|\$\(|'[^']*'|\"""", re.S)
@@ -67,6 +75,17 @@ def simple_commands(text):
     return commands
 
 
+def join_lines(text):
+    """The text with its continued lines joined, except in comments, which a
+    backslash does not continue, and in single quotes."""
+    def join(match):
+        if match.group(0)[0] in "#'":
+            return match.group(0)
+        return re.sub(r"\\(.)", lambda m: "" if m[1] == "\n" else m[0], match.group(0), flags=re.S)
+
+    return CONTINUATION.sub(join, text)
+
+
 def substitutions(text, heredoc=False):
     """The commands in $(...) and backticks that the shell runs: not those in
     single quotes, except in the body of an unquoted heredoc, where quotes are
@@ -77,7 +96,7 @@ def substitutions(text, heredoc=False):
     while match := SUBSTITUTION.search(text, position):
         position = match.end()
         if match.group(1) is not None:
-            found.append(match.group(1))
+            found.append(re.sub(r"\\([`$\\])", r"\1", match.group(1)))
         elif match.group(0) == "$(":
             depth, end = 1, len(text)
             for paren in PAREN.finditer(text, match.end()):
@@ -175,6 +194,8 @@ def changes_hooks_path(args):
     if args[key] != args[key].bare:  # The command ends at the key: a read.
         return False
     rest = [a for a in args[key + 1:] if not a.startswith("-")]
+    if rest and rest[0].startswith(")") and not rest[0].bare:  # It ends here too.
+        return False
     return bool(rest) and rest[0].bare != ".githooks"
 
 
@@ -197,7 +218,8 @@ def skips_hooks(words):
     if subcommand == "config":
         return changes_hooks_path(args)
     if subcommand != "commit":
-        return any(map(is_no_verify, args))
+        options = args[:args.index("--")] if "--" in args else args
+        return any(map(is_no_verify, options))
 
     i = 0
     while i < len(args):
@@ -239,12 +261,12 @@ ENV_HOOKS_PATH = re.compile(
 )
 
 
+@functools.lru_cache(maxsize=None)  # Nested eval reaches the same script twice a level.
 def script_skips_hooks(text):
     """Checks a script's commands, with those that run from its heredocs and
     substitutions."""
     text, scripts = split_heredocs(text)
-    # Joins continued lines; an escaped backslash does not continue one.
-    text = re.sub(r"\\(.)", lambda m: "" if m[1] == "\n" else m[0], text, flags=re.S)
+    text = join_lines(text)
     scripts += substitutions(text)
     return (
         bool(ENV_HOOKS_PATH.search(text))
