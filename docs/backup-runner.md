@@ -115,9 +115,13 @@ starts a repair itself.
 rules and budget the user approved. It depends on #26, which changes the
 [safety rule](../AGENTS.md#safety-rules) to allow that. The runner adds:
 
-- It starts only after a backup that exited 0 and passed steps 3 and 4. An
-  incomplete backup removes nothing, because the older snapshots may hold the
-  last copy of the files it could not read.
+- It runs only while the backup set's latest backup exited 0 and passed steps 3
+  and 4, checked again before each run. An incomplete backup pauses removal,
+  because the older snapshots may hold the last copy of the files it could not
+  read.
+- While removal is paused, Svalbard says so, with the files that cause it, and
+  alerts the user when the backup set is over budget. Excluding or fixing those
+  files resumes it.
 - Each run lists the snapshots and picks what to remove by the rules approved
   at that moment. A saved list would be unsafe to repeat: the rules may have
   changed, and `restic forget` removes nothing if one named snapshot is already
@@ -190,7 +194,8 @@ tier's longest wait plus 24 hours. The first run to end in a failure after it
 stops the operation and asks the user. A deadline never stops a run, so packs
 that became ready while the Mac slept, and slow downloads, are still finished.
 
-**Resuming** is the same command again:
+**Resuming** runs the same restore again, with the snapshot and tier the user
+accepted:
 
 - packs still being retrieved are not requested twice, and packs already back
   are read at once
@@ -225,7 +230,8 @@ Temporary ones do not fit a long wait:
 - **The sign-on itself** expired after about 35 hours, inside a Bulk wait, and
   needs a person to renew it (seen in #8).
 - **A role that restic assumes itself** is renewed by restic, but only while the
-  credentials it started with stay valid (same source as above). Started from a
+  credentials it started with stay valid
+  ([credentials](research/0002-glacier-restic/README.md#restics-cold-storage-support)). Started from a
   sign-on it expires too; started from a permanent key it adds a role to set up
   and removes no secret.
 
@@ -247,10 +253,13 @@ starts and passes them in the environment of that process alone:
 appear in arguments, the operation's file or the log. Besides them the
 environment holds only the repository's location, the feature flag an archive
 restore needs, `HOME`, for restic's
-[cache](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/cache.rst),
+[cache](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/cache/dir.go#L16-L25),
 and a fixed `PATH`, for the `ssh` that SFTP needs
 ([sftp.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/sftp/sftp.go#L66)),
 so a stray `AWS_PROFILE` or `RESTIC_*` of the user's cannot change a run.
+SFTP keys held only in an SSH agent do not work, because `SSH_AUTH_SOCK` is not
+passed (unverified).
+
 Considered instead:
 
 - `--password-command` needs a helper that can read the Keychain item;
@@ -298,10 +307,10 @@ it SIGHUP, which can end an unrelated program that now has that process ID
 ([lock_file.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/lock_file.go#L249-L278),
 [lock_file_unix.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/lock_file_unix.go#L32-L49)).
 The cost is that after a crash a check or prune, or a backup behind a crashed
-check or prune, can wait 30 minutes.
+check or prune, waits until the first retry after those 30 minutes.
 
 **Svalbard never runs `unlock --remove-all`,** which also removes live locks
-([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/lock.go#L293-L304)). A lock file that is corrupt
+([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/lock.go#L293-L303)). A lock file that is corrupt
 makes restic exit 1 and suggest that command
 ([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/lock.go#L90-L92)). Svalbard then names the file
 and asks the user to delete it by hand once nothing else uses the repository.
@@ -346,7 +355,7 @@ they need a test before Svalbard supports them.
 - **Backups during an archive restore:** one process per repository holds that
   backup set's backups back for up to 48 hours. restic allows a backup beside a
   restore, since neither takes an exclusive lock
-  ([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/lock.go#L39-L50)),
+  ([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/lock.go#L34-L44)),
   so the rule can be loosened for that pair if the wait proves a problem.
 - **A real network drop:** only forced unmounts were tested. A hung SMB share
   may stall restic instead of failing it.
