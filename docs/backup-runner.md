@@ -30,7 +30,8 @@ as unverified until they are.
 
 An operation's file holds what the user asked for, its state, its attempts, the
 process ID and start time of its current run, and its last error. It never holds
-a secret. Each run builds its restic command afresh from the current settings,
+a secret. Each run builds its restic command afresh, from those choices and the current
+settings,
 so recovery from sleep, quit, crash, network loss and restart is one rule:
 **start the operation's next run.** At launch, Svalbard first stops a restic
 process that a crashed Svalbard left running.
@@ -115,13 +116,8 @@ starts a repair itself.
 rules and budget the user approved. It depends on #26, which changes the
 [safety rule](../AGENTS.md#safety-rules) to allow that. The runner adds:
 
-- It runs only while the backup set's latest backup exited 0 and passed steps 3
-  and 4, checked again before each run. An incomplete backup pauses removal,
-  because the older snapshots may hold the last copy of the files it could not
-  read.
-- While removal is paused, Svalbard says so, with the files that cause it, and
-  alerts the user when the backup set is over budget. Excluding or fixing those
-  files resumes it.
+- It runs only after a backup whose snapshot passed steps 3 and 4. Whether an
+  incomplete backup also counts is an [open question](#open-questions).
 - Each run lists the snapshots and picks what to remove by the rules approved
   at that moment. A saved list would be unsafe to repeat: the rules may have
   changed, and `restic forget` removes nothing if one named snapshot is already
@@ -257,8 +253,8 @@ restore needs, `HOME`, for restic's
 and a fixed `PATH`, for the `ssh` that SFTP needs
 ([sftp.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/sftp/sftp.go#L66)),
 so a stray `AWS_PROFILE` or `RESTIC_*` of the user's cannot change a run.
-SFTP keys held only in an SSH agent do not work, because `SSH_AUTH_SOCK` is not
-passed (unverified).
+SFTP keys held only in an SSH agent that `ssh` finds through `SSH_AUTH_SOCK` do
+not work, because it is not passed (unverified).
 
 Considered instead:
 
@@ -357,6 +353,11 @@ they need a test before Svalbard supports them.
   restore, since neither takes an exclusive lock
   ([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/lock.go#L34-L44)),
   so the rule can be loosened for that pair if the wait proves a problem.
+- **Removal after a troubled backup:** #26 says when snapshots are removed, but
+  not what happens after a backup that could not read some files, when an older
+  snapshot may hold their last copy, or when the destination is too full for a
+  backup to finish, so that removal never frees space. This needs its own
+  ticket before removal is built.
 - **A real network drop:** only forced unmounts were tested. A hung SMB share
   may stall restic instead of failing it.
 
@@ -371,7 +372,8 @@ After #10 accepts the engine:
 4. Confirm a backup, and clear stale locks.
 5. Mount guard for SMB shares, with a test of a real network drop.
 6. Scheduling, after #5.
-7. Removing old snapshots, after #26, and for budgets after #27.
+7. Removing old snapshots, after #26 and the open question above, and for
+   budgets after #27.
 8. Archive restores: cost estimate, waiting and resuming, after #8.
 
 Ready before then: a research ticket on external disks and Finder-mounted
