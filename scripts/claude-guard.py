@@ -12,16 +12,17 @@ import sys
 
 command = (json.load(sys.stdin).get("tool_input") or {}).get("command") or ""
 
-TOKEN = re.compile(
-    r"""(&&|\|\||[;|&\n])|(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|'"])+"""
-)
+WORD = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>'"\\])+"""
+# A redirection with its target, but not the <( or >( of a process substitution.
+REDIRECTION = r"\d*(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&?)(?!\()[ \t]*(?:" + WORD + ")?"
+TOKEN = re.compile(rf"({REDIRECTION})|(&&|\|\||[;|&\n])|{WORD}")
 QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)\"""")
 # A word up to the ) or backtick, outside quotes, that closes a subshell or
 # substitution. A backtick before a letter opens one instead.
 UNCLOSED = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|[^'")`]|`(?=\w))*""")
 # A heredoc operator and its delimiter, but not a <<< here-string.
 HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s;&|<>()'"`\\])+)""")
-SUBSTITUTION = re.compile(r"\\.|`((?:\\.|[^`\\])*)`|\$\(", re.S)
+SUBSTITUTION = re.compile(r"""\\.|`((?:\\.|[^`\\])*)`|\$\(|'[^']*'|\"""", re.S)
 PAREN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([()])""", re.S)
 # A shell that may read commands from a heredoc, so not one that only runs a
 # script file, such as `bash -x build.sh`. It ignores quotes, for `ssh host
@@ -54,21 +55,27 @@ def unquote(word):
 
 
 def simple_commands(text):
-    """Splits a command into simple commands of words, with shell quotes removed."""
+    """Splits a command into simple commands of words, with shell quotes and
+    redirections removed."""
     commands = [[]]
     for match in TOKEN.finditer(text):
-        if match.group(1):
+        redirection, separator = match.groups()
+        if separator:
             commands.append([])
-        else:
+        elif not redirection:
             commands[-1].append(Word(match.group(0)))
     return commands
 
 
-def substitutions(text):
-    """The commands in $(...) and backticks in the body of an unquoted heredoc,
-    where quotes are plain text."""
+def substitutions(text, heredoc=False):
+    """The commands in $(...) and backticks that the shell runs: not those in
+    single quotes, except in the body of an unquoted heredoc, where quotes are
+    plain text."""
     found = []
-    for match in SUBSTITUTION.finditer(text):
+    double_quoted = False
+    position = 0
+    while match := SUBSTITUTION.search(text, position):
+        position = match.end()
         if match.group(1) is not None:
             found.append(match.group(1))
         elif match.group(0) == "$(":
@@ -79,6 +86,11 @@ def substitutions(text):
                     end = paren.start()
                     break
             found.append(text[match.end():end])
+            position = end
+        elif match.group(0) == '"':
+            double_quoted = not double_quoted
+        elif match.group(0).startswith("'") and (heredoc or double_quoted):
+            position = match.start() + 1  # An apostrophe, not an opening quote.
     return found
 
 
@@ -119,7 +131,7 @@ def split_heredocs(text):
         if fed_to_shell:
             scripts.append(body)
         if not re.search(r"""['"\\]""", word):
-            scripts += substitutions(body)
+            scripts += substitutions(body, heredoc=True)
     return kept, scripts
 
 
@@ -210,7 +222,9 @@ def skips_hooks(words):
 
 
 def shell_command_skips_hooks(words):
-    """Checks the script of `sh -c`, `bash -lc`, `zsh -c` and the like."""
+    """Checks the script of `sh -c`, `bash -lc`, `zsh -c`, `eval` and the like."""
+    if words and program(words[0]) == "eval":
+        return script_skips_hooks(" ".join(words[1:]))
     if not words or not re.search(r"(^|/)(ba|z)?sh$", program(words[0])):
         return False
     flag = next((i for i, w in enumerate(words) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)), None)
@@ -226,8 +240,12 @@ ENV_HOOKS_PATH = re.compile(
 
 
 def script_skips_hooks(text):
-    """Checks a script's commands, with those that run from its heredocs."""
+    """Checks a script's commands, with those that run from its heredocs and
+    substitutions."""
     text, scripts = split_heredocs(text)
+    # Joins continued lines; an escaped backslash does not continue one.
+    text = re.sub(r"\\(.)", lambda m: "" if m[1] == "\n" else m[0], text, flags=re.S)
+    scripts += substitutions(text)
     return (
         bool(ENV_HOOKS_PATH.search(text))
         or any(map(skips_hooks, simple_commands(text)))

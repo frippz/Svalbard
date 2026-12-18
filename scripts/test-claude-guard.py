@@ -50,6 +50,49 @@ CASES = [
     (REFUSED, "(git config --unset core.hooksPath)"),
     (ALLOWED, "[ $(git config core.hooksPath) = .githooks ]"),
 
+    # Continued lines.
+    (REFUSED, "git push \\\n  --no-verify"),
+    (REFUSED, "git commit -m x \\\n  -n"),
+    (REFUSED, "git \\\n  push --no-verify"),
+    (REFUSED, 'git commit -m "a \\\nb" -n'),
+    (REFUSED, "echo \\\\\ngit push --no-verify"),
+    (ALLOWED, "git push \\\n  -u origin agent/1-x"),
+
+    # Substitutions in assignments and double quotes.
+    (REFUSED, "out=$(git push --no-verify)"),
+    (REFUSED, 'out="$(git push --no-verify)"'),
+    (REFUSED, "out=`git push --no-verify`"),
+    (REFUSED, 'out="`git push --no-verify`"'),
+    (REFUSED, 'echo "$(git push --no-verify)"'),
+    (REFUSED, 'echo "`git push --no-verify`"'),
+    (REFUSED, 'echo "it\'s $(git push --no-verify) isn\'t"'),
+    (REFUSED, 'echo "$(echo "$(git push --no-verify)")"'),
+    (ALLOWED, "echo '$(git push --no-verify)'"),
+    (ALLOWED, 'echo "\\$(git push --no-verify)"'),
+    (ALLOWED, "echo \"a\" '$(git push --no-verify)'"),
+    (ALLOWED, "git commit -m 'docs: say why `git push --no-verify` is blocked'"),
+    (ALLOWED, 'git commit -m "docs: x\n\ngit push --no-verify is blocked"'),
+    (ALLOWED, "echo " + "$(" * 200),
+
+    # eval.
+    (REFUSED, 'eval "git push --no-verify"'),
+    (REFUSED, 'eval "cd x; git" push --no-verify'),
+    (ALLOWED, 'eval "git push"'),
+
+    # Redirections.
+    (REFUSED, "git push --no-verify>/dev/null"),
+    (REFUSED, "git push --no-verify&>/dev/null"),
+    (REFUSED, "git push 2>&1 --no-verify"),
+    (REFUSED, "git push >$(git push --no-verify)"),
+    (REFUSED, "git config core.hooksPath 2>/dev/null /dev/null"),
+    (REFUSED, "git config core.hooksPath /dev/null>/dev/null"),
+    (REFUSED, "git commit -m a\\>b -n"),
+    (ALLOWED, "git config core.hooksPath 2>/dev/null"),
+    (ALLOWED, "git config core.hooksPath > /dev/null"),
+    (ALLOWED, "git config core.hooksPath 2>/dev/null || true"),
+    (ALLOWED, "p=$(git config core.hooksPath 2>/dev/null)"),
+    (ALLOWED, "git config core.hooksPath .githooks>/dev/null"),
+
     # A heredoc body that is only data.
     (ALLOWED, "cat > notes.md <<'EOF'\nRun `git config core.hooksPath .githooks` once.\nEOF"),
     (ALLOWED, "cat > notes.md <<EOF\nRun `git config core.hooksPath .githooks` once.\nEOF"),
