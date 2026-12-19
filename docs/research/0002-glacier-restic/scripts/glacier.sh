@@ -180,7 +180,7 @@ as_role() {
     --role-arn "$ROLE_ARN" --role-session-name svalbard-0002 \
     --duration-seconds "${SVALBARD_SESSION_SECONDS:-3600}" \
     --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text) ||
-    die "could not assume $ROLE_NAME"
+    die "could not assume $ROLE_NAME; if the SSO login expired, run aws sso login --profile $SVALBARD_AWS_PROFILE and rerun this step"
   # shellcheck disable=SC2086
   set -- $creds "$@"
   # A background run is a subshell that execs, so that stopping its process
@@ -237,7 +237,11 @@ until_done() { # restic arguments...
     restic_ "$@" 2>&1 | tee "$run"
     rc=${PIPESTATUS[0]}; echo "exit $rc"
     [ "$rc" = 0 ] && return 0
+    grep -q 'could not assume' "$run" && return "$rc"
     grep -q -i -e ExpiredToken -e 'token.*expired' "$run" && [ $attempt -lt 60 ] || return "$rc"
+    # The expired run could not remove its own lock, which check refuses to
+    # run beside; unlock removes only stale ones (docs/backup-runner.md#locks).
+    restic_ unlock || return 1
     attempt=$((attempt + 1))
   done
 }
@@ -342,7 +346,7 @@ backup() { # repository
   restic_ init || die "init failed"
   # shellcheck disable=SC2086
   restic_ $class backup --tag first "$data/$1" || die "backup failed"
-  restic_ snapshots
+  restic_ snapshots || die "snapshots failed"
   if [ "$1" = lifecycle ]; then
     say "Adds a lifecycle rule moving lifecycle/data/ to DEEP_ARCHIVE; rules run daily and asynchronously, so check with status"
     admin s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" --lifecycle-configuration \
@@ -493,19 +497,22 @@ verify() { # repository [one|all]
   repo_env "$1"
   local tier=Standard timeout=$timeout_standard
   [ "$1" = bulk ] && { tier=Bulk; timeout=$timeout_bulk; }
+  # Runs that expired during the restore left their locks, see until_done.
+  restic_ unlock || die "unlock failed"
   # shellcheck disable=SC2086
   RESTIC_FEATURES=s3-restore until_done $(cold_restore_opts "$tier" "$timeout") check --read-data ||
     die "check --read-data failed"
 }
 
 # Step 8: forget the first snapshot and prune cacheable packs only. Run it
-# once the restored copies have expired, so any read of an archived pack
-# fails visibly instead of succeeding.
+# once no restored copy is left, so any read of an archived pack fails
+# visibly. The expiry date is not enough: copies outlived it in #8.
 prune() {
   confirm "Forgets the first snapshot of core/ and runs prune --repack-cacheable-only, deleting the data packs only it used (each incurs Deep Archive's early-deletion charge)."
   begin_log prune; repo_env core
-  say "restored copies still present (should be none):"; status core | grep -c 'ongoing-request="false"'
-  restic_ unlock
+  local listing; listing=$(status core) && ! grep -q HEAD-FAILED <<<"$listing" || die "could not read the objects' state"
+  say "restored copies still present (should be none):"; grep -c 'ongoing-request="false"' <<<"$listing"
+  restic_ unlock || die "unlock failed"
   local snap='<first>'
   $apply && { snap=$(restic_ snapshots --tag first --json | jq -r '.[0].id // empty') && [ -n "$snap" ] || die "no first snapshot"; }
   # forget needs an ID: with only --tag and no keep policy it removes

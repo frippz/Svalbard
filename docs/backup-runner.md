@@ -15,10 +15,8 @@ budget mean what [#9](https://github.com/frippz/Svalbard/issues/9) settled;
 [glossary](../GLOSSARY.md). A backup set is one plan at one destination and has
 its own repository.
 
-Claims marked "seen in #8" were observed in the live Glacier run of
-[#8](https://github.com/frippz/Svalbard/issues/8), whose findings are not yet
-in the [Glacier research](research/0002-glacier-restic/README.md). Treat them
-as unverified until they are.
+Claims marked "seen in #8" were observed in the
+[live Glacier run](research/0008-glacier-live-run/README.md).
 
 ## Shape
 
@@ -203,8 +201,8 @@ accepted:
 
 In #8 a one-file restore finished after 7 runs and 8.4 hours, with matching
 checksums (seen in #8). Reruns follow the retry delays above and then every
-hour. #8's script retried without a delay and used up 60 attempts in 12 seconds
-once its login had expired (seen in #8).
+hour. #8's script retried without a delay and used up its last 34 attempts in 12
+seconds once its login had expired (seen in #8).
 
 **Progress.** restic prints only how many packs it waits for
 ([s3-restore](research/0002-glacier-restic/README.md#restics-cold-storage-support)).
@@ -223,8 +221,8 @@ Temporary ones do not fit a long wait:
   most an hour
   ([IAM](research/0002-glacier-restic/README.md#what-each-storage-class-needs)),
   and runs failed when they ran out (seen in #8).
-- **The sign-on itself** expired after about 35 hours, inside a Bulk wait, and
-  needs a person to renew it (seen in #8).
+- **The sign-on itself** expired during a Bulk wait, and needs a person to
+  renew it (seen in #8).
 - **A role that restic assumes itself** is renewed by restic, but only while the
   credentials it started with stay valid
   ([credentials](research/0002-glacier-restic/README.md#restics-cold-storage-support)). Started from a
