@@ -67,10 +67,17 @@ struct MenuBarMenu: View {
 
 struct MenuBarGlyph: View {
     let status: MenuBarStatus
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Image(nsImage: status.needsAttention ? .menuBarGlyphWithDot : NSImage(resource: .menuBarGlyph))
             .accessibilityLabel(status.accessibilityLabel)
+            // Launching always shows the main window. With macOS set to reopen
+            // windows, Svalbard launched without one after it had quit without
+            // one, whatever the scene's launch and restoration behaviour (seen
+            // on macOS 27.3; unverified as a guarantee). This is the one view
+            // that is there from launch.
+            .onAppear { openWindow(id: SvalbardApp.mainWindowID) }
     }
 }
 
