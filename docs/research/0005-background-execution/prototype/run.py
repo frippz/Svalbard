@@ -3,11 +3,13 @@
 
 Run from the repository root:
 
-    docs/research/0005-background-execution/prototype/run.py [IDENTITY [NAME]]
+    docs/research/0005-background-execution/prototype/run.py [IDENTITY [NAME [update]]]
 
 IDENTITY is a code signing identity; without one, or with "-", the app is
 signed ad hoc. NAME ends the app's bundle ID, because macOS refuses a bundle ID
-it has seen with another signature (see Signing in the README). The script
+it has seen with another signature (see Signing in the README). With "update",
+the app is replaced by a new version while it runs, instead of the other steps;
+that run needs a NAME of its own. The script
 registers two launch agents named se.frodlund.svalbard-0005.NAME.*, adds one
 Keychain item of that name and posts quiet notifications. On exit it removes
 all of them and resets the privacy records of that bundle ID. macOS shows its own "background item added" message. Nothing is
@@ -88,6 +90,33 @@ def launchctl_state(name):
     return "; ".join(x.strip() for x in out.splitlines() if x.strip().startswith(keep)).replace(work, "$WORK") or "not loaded"
 
 
+def ask(step):
+    """Asks the running app for a step."""
+    open(f"{log}.{step}", "w").close()
+
+
+def sign(*paths):
+    for path in paths:
+        try:
+            run("codesign", "-s", IDENTITY, "-f", "-o", "runtime", "--timestamp=none", path, check=True)
+        except (RuntimeError, subprocess.SubprocessError) as e:  # its text can hold the signing identity
+            sys.exit(f"codesign failed ({type(e).__name__}); run it by hand to see why")
+
+
+def install_version_2():
+    """Replaces the app's bundle in one go, as an updater does."""
+    shutil.copytree(app, f"{work}/new.app")
+    with open(f"{work}/new.app/Contents/Info.plist", "r+b") as f:
+        info = plistlib.load(f) | {"CFBundleVersion": "2"}
+        f.seek(0)
+        f.truncate()
+        plistlib.dump(info, f)
+    sign(f"{work}/new.app")
+    os.rename(app, f"{work}/old.app")
+    os.rename(f"{work}/new.app", app)
+    run(LSREGISTER, "-f", app, check=True)
+
+
 def build():
     os.makedirs(f"{app}/Contents/MacOS")
     os.makedirs(f"{app}/Contents/Library/LaunchAgents")
@@ -107,11 +136,7 @@ def build():
     for name, job in jobs.items():
         with open(f"{app}/Contents/Library/LaunchAgents/{PREFIX}.{name}.plist", "wb") as f:
             plistlib.dump({"Label": f"{PREFIX}.{name}", **job}, f)
-    for path in (f"{app}/Contents/MacOS/tool", app):
-        try:
-            run("codesign", "-s", IDENTITY, "-f", "-o", "runtime", "--timestamp=none", path, check=True)
-        except (RuntimeError, subprocess.SubprocessError) as e:  # its text can hold the signing identity
-            sys.exit(f"codesign failed ({type(e).__name__}); run it by hand to see why")
+    sign(f"{app}/Contents/MacOS/tool", app)
     run(LSREGISTER, "-f", app, check=True)
 
 
@@ -149,6 +174,27 @@ def cleanup():
     return failed
 
 
+def update(started):
+    print("== The app is replaced by version 2, then crashes")
+    install_version_2()
+    os.kill(pid(started), signal.SIGKILL)
+    wait("] ready")
+    print("  launchd: " + launchctl_state("app"))
+    print("== The app registers itself again")
+    ask("reregister-itself")
+    wait("registered again", 8)
+    print("  launchd: " + launchctl_state("app"))
+    print("== A process outside the app registers it")
+    probe("register")
+    wait("] ready")
+    print("  launchd: " + launchctl_state("app"))
+    print("== The app has its child register it again")
+    ask("reregister-child")
+    wait("registered again", 8)
+    wait("] ready")
+    print("  launchd: " + launchctl_state("app"))
+
+
 def main():
     for number in (signal.SIGTERM, signal.SIGALRM, signal.SIGHUP):
         signal.signal(number, lambda n, _: sys.exit(f"stopped by signal {n}"))
@@ -162,6 +208,8 @@ def main():
             sys.exit("the agents were not registered, nothing more to see")
         started = wait("] ready")
         print("  launchd: " + launchctl_state("app"))
+        if sys.argv[3:] == ["update"]:
+            return update(started)
         print("== Open the app while launchd's instance runs")
         run("open", app)
         wait("opened again", 5)
@@ -179,12 +227,11 @@ def main():
             os.kill(pid(child), signal.SIGINT)
             wait("child got signal", 5)
             print("== The app is quit")
-            open(log + ".quit", "w").close()
+            ask("quit")
             wait("quitting")
             wait(None, 12)
             print("  launchd: " + launchctl_state("app"))
             print("== The app is opened by hand, and crashes")
-            os.remove(log + ".quit")
             os.kill(open_by_hand(), signal.SIGKILL)
             wait("[app", 15)  # launchd waits up to 10 s before it starts a job again
             print("  launchd: " + launchctl_state("app"))

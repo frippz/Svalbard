@@ -67,16 +67,27 @@ func notify() async -> String {
 }
 
 func report() async {
-    log("bundle \(name); parent \(getppid() == 1 ? "launchd" : "another process"); responsible \(responsibleProcess())")
+    log("bundle \(name) version \(Bundle.main.infoDictionary!["CFBundleVersion"]!); parent \(getppid() == 1 ? "launchd" : "another process"); responsible \(responsibleProcess())")
     log("Full Disk Access: \(fullDiskAccess()); Keychain: \(keychain())")
     log("notification: \(await notify())")
 }
 
-/// Stands in for restic: logs the signal that ends it.
-func startChild() {
+/// Registers the app's agent again, as it must after an update.
+func reregister() async {
+    let agent = SMAppService.agent(plistName: "\(name).app.plist")
+    log("unregistering the app's agent")
+    do { try await agent.unregister() } catch { log("unregister failed: \(error.localizedDescription)") }
+    log("still alive after unregistering")
+    do { try agent.register() } catch { log("register failed: \(error.localizedDescription)") }
+    log("registered again: \(describe(agent.status))")
+}
+
+/// "child" stands in for restic and logs the signal that ends it; "reregister"
+/// registers the app's agent again from a second process.
+func startChild(_ role: String = "child") {
     let child = Process()
     child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0].hasPrefix("/") ? CommandLine.arguments[0] : Bundle.main.executablePath!)
-    child.arguments = ["child", logPath]
+    child.arguments = [role, logPath]
     do { try child.run() } catch { log("child did not start: \(error)") }
 }
 
@@ -90,6 +101,8 @@ func onSignals(_ action: @escaping @Sendable (Int32) -> Void) {
         signals.append(source)
     }
 }
+
+func asked(_ step: String) -> Bool { unlink("\(logPath).\(step)") == 0 }
 
 final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
@@ -108,9 +121,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
             startChild()
             await report()
             log("ready")
-            while !FileManager.default.fileExists(atPath: logPath + ".quit") { try? await Task.sleep(for: .milliseconds(200)) }
-            log("quitting as a user would")
-            NSApp.terminate(nil)
+            while true {  // run.py asks for each step with a file
+                if asked("quit") { log("quitting as a user would"); NSApp.terminate(nil) }
+                if asked("reregister-itself") { await reregister() }
+                if asked("reregister-child") { startChild("reregister") }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
         }
     }
 
@@ -144,6 +160,8 @@ case "register", "unregister":
         } catch { failed = true; print("  \(role) failed: \(error.localizedDescription), now \(describe(agent.status))") }
     }
     exit(failed ? 1 : 0)
+case "reregister":
+    await reregister()
 case "keychain-add":
     print("  add: \(SecItemAdd(keychainItem.merging([kSecValueData: Data("disposable".utf8)]) { $1 } as CFDictionary, nil)); read back: \(keychain())")
 case "keychain-delete":

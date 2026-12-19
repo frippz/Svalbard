@@ -11,7 +11,9 @@ In short: run Svalbard itself as a launch agent. One process keeps the
 schedule, runs restic and shows the menu bar item. `launchd` starts it at login
 and again after a crash, and leaves it off when the user quits. No separate
 service, helper or XPC is needed. The weak spot: an app that is quit and then
-reopened by hand is not restarted after a crash until the next login.
+reopened by hand is not restarted after a crash until the next login. After an
+update, a second process must register the agent again, because unregistering
+kills the app.
 
 ## Sources
 
@@ -58,6 +60,7 @@ repository root:
 ```sh
 docs/research/0005-background-execution/prototype/run.py              # ad-hoc signed
 docs/research/0005-background-execution/prototype/run.py IDENTITY NAME # with a certificate
+docs/research/0005-background-execution/prototype/run.py IDENTITY OTHERNAME update
 ```
 
 [`run.py`](prototype/run.py) builds [`main.swift`](prototype/main.swift) into a
@@ -78,13 +81,21 @@ for restic. The script then:
 5. opens the app by hand and kills it, to see whether `launchd` restarts it;
 6. unregisters the agents, opens the app by hand and registers them again.
 
+With `update` it instead:
+
+1. replaces the app's bundle with a signed version 2 while the app runs, and
+   kills the app;
+2. has the app unregister and register its own agent;
+3. registers the agents from a process outside the app;
+4. has the app start a child that unregisters and registers the agent.
+
 On exit it unregisters both agents, deletes the Keychain item, resets the
 privacy records of its own bundle ID, and reports any step that failed. Nothing
 is installed system-wide, and no privacy access is granted.
 
 Run on 2026-12-19 on an Apple silicon Mac with macOS 27.3 (26C62) and Xcode
-27.3, signed ad hoc and with an Apple Development certificate. A run takes
-about a minute and a half. More cases, all but the last with the same script:
+27.3, each way signed ad hoc and with an Apple Development certificate. A run
+takes one to two minutes. More cases, all but the last with the same script:
 
 - a second ad-hoc build under a bundle ID already used, by repeating `NAME`;
 - a second certificate build under a bundle ID already used, in the same way;
@@ -99,7 +110,7 @@ about a minute and a half. More cases, all but the last with the same script:
 | Option | Runs when | After a crash | Suits Svalbard |
 | --- | --- | --- | --- |
 | App opened by the user | until quit or logout | stays off | no: nothing starts it |
-| App as login item (`SMAppService.mainApp`) | login until quit | not documented for the main app | nearly |
+| App as login item (`SMAppService.mainApp`) | login until quit | not documented for the main app | nearly: simpler to update, see [Updates](#updates) |
 | **App as launch agent** | login until quit | started again | **recommended** |
 | Separate tool as launch agent | on a schedule, also after the app is quit | next scheduled time | more parts, see below |
 | Launch daemon | from startup, without a user | as configured | no: an admin must approve it, and it runs outside the user's session |
@@ -186,11 +197,29 @@ The options that were not prototyped, from sources:
 - **Quit, then reopened by hand:** `launchd` does not watch this instance. After
   it was killed, nothing started it again. **Verified**. At the next login
   `launchd` starts the agent as usual. **Documented**.
-- **Updated:** when the agent's property list or executable changes, the app
-  must register it again "or it may not launch", and should unregister it first
-  (`SMAppService.h`). **Documented**. The agent here is the app itself, so every
-  update needs this. Whether unregistering stops the app that asks for it was
-  not tried. **Unverified**.
+
+### Updates
+
+When an agent's property list or executable changes, the app must register it
+again "or it may not launch", and should unregister it first (`SMAppService.h`).
+**Documented**. The agent here is the app itself, so every update needs this.
+
+- **Unregistering kills a running agent**, and only after that is it safe to
+  register again (`SMAppService.h`). **Documented**. An app that unregistered
+  its own agent was killed before it could register again, and the agent stayed
+  off. **Verified**.
+- **A child of the app can do it.** It unregistered the agent, which killed the
+  app, then registered it, and `launchd` started the app again. **Verified**,
+  with a certificate. The app must stop a running restic first, because restic
+  outlives the kill.
+- **Without registering again**, version 2 signed with the same certificate
+  started after a crash. **Verified**, once, so it does not outweigh the header.
+- **Ad hoc, version 2 of the app did not start.** `launchd` reported exit code
+  78 and kept trying. Registering again from outside, without unregistering,
+  returned success and `enabled`, and the app still did not start. **Verified**.
+  So `status` alone does not prove that the agent runs.
+- **A login item avoids the kill:** an app registered with `mainApp` keeps
+  running when it is unregistered (`SMAppService.h`). **Documented**.
 
 ### Sleep, missed times and the network
 
@@ -242,7 +271,8 @@ The options that were not prototyped, from sources:
 - Full Disk Access was never granted, so no process was seen using it.
 - Sleep, wake, logout, login and restart were not tested.
 - Launch daemons and XPC services were compared from documentation only.
-- No update of an installed app was tried.
+- An update was simulated by swapping the bundle and killing the app. No real
+  updater was tried.
 - The tool was a bare executable, signed on its own. Other packaging, such as a
   helper app with its own bundle, was not tried and may change its Keychain and
   notification results.
@@ -255,8 +285,6 @@ The options that were not prototyped, from sources:
 - How does a backup behave under the new "ask every time" choice, and how can
   Svalbard detect it?
 - Does the user expect "Quit" to stop backups?
-- Can the app unregister and register its own agent after an update without
-  stopping itself?
 
 ## Implications
 
@@ -271,8 +299,13 @@ The options that were not prototyped, from sources:
   backups until the next login, so the app must say so, and must stop a running
   restic first.
 - When `launchd` starts a second instance, that one takes over from the first.
-- After each update the app registers its agent again, and shows it when that
-  fails; otherwise backups could stop without notice.
+- After each update, when no backup runs, the app starts a child that
+  unregisters the agent and registers it again. The child must log and show a
+  failure itself, as the app is gone by then. The app never unregisters its own
+  agent directly, except to turn automatic backups off: that kills it too,
+  so it must stop restic first and be opened again by hand or by a child.
+- Being registered does not prove that the agent starts, so the app also shows
+  when the last backup is overdue.
 - The user can turn the agent off in System Settings
   ([`requiresApproval`](https://developer.apple.com/documentation/servicemanagement/smappservice/status-swift.enum/requiresapproval)).
   The app has to check its `status` and show that backups will not run.
@@ -287,9 +320,8 @@ The options that were not prototyped, from sources:
 - an app that is quit and reopened by hand must also be restarted after a
   crash: have the app hand over to `launchd`'s instance at launch, which was not
   tried, or use a separate agent;
-- registering again after an update proves unreliable: a separate
-  agent that the app registers, or a login item, which gives up the documented
-  restart after a crash;
+- registering again after an update proves unreliable: a separate agent that the
+  app registers, or a login item, which is not killed when it is unregistered but has no documented restart after a crash;
 - backups must run with nobody logged in, or read other users' files: a launch
   daemon, which needs the paid membership;
 - APFS snapshots of our own: a root helper, see the research for
