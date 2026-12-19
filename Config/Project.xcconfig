@@ -13,15 +13,36 @@ ENABLE_USER_SCRIPT_SANDBOXING = YES
 DEAD_CODE_STRIPPING = YES
 GENERATE_INFOPLIST_FILE = YES
 
+SDKROOT = macosx
+COPY_PHASE_STRIP = NO
+// On by default for backwards compatibility only; Apple recommends NO:
+// https://developer.apple.com/documentation/xcode/build-settings-reference#Always-Search-User-Paths-Deprecated
+ALWAYS_SEARCH_USER_PATHS = NO
+
+// Debug: fast, testable builds for this Mac. DEBUG enables #if DEBUG.
+ONLY_ACTIVE_ARCH[config=Debug] = YES
+ENABLE_TESTABILITY[config=Debug] = YES
+SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug] = DEBUG
+SWIFT_OPTIMIZATION_LEVEL[config=Debug] = -Onone
+// Not only for C: the linker skips deduplication at 0 (LD_DONT_RUN_DEDUPLICATION
+// in Ld.xcspec, Xcode 27.3).
+GCC_OPTIMIZATION_LEVEL[config=Debug] = 0
+
+// Release: optimized across files, with symbols for crash reports.
+SWIFT_OPTIMIZATION_LEVEL[config=Release] = -O
+SWIFT_COMPILATION_MODE[config=Release] = wholemodule
+DEBUG_INFORMATION_FORMAT[config=Release] = dwarf-with-dsym
+
 // Signing. Ad-hoc ("-") needs no certificate, so the app builds anywhere,
 // CI included, but its code identity changes with every build: macOS then
-// forgets Full Disk Access and Keychain grants. For a stable identity,
+// forgets Full Disk Access and Keychain grants (unverified). For a stable identity,
 // create Local.xcconfig at the repository root (gitignored) with your team:
 //
 //   DEVELOPMENT_TEAM = <your team ID>
 //   CODE_SIGN_IDENTITY = Apple Development
 //
-// A free Apple ID's Personal Team is enough for local builds.
+// A free Apple ID's Personal Team is enough for local builds; see
+// docs/research/0005-background-execution/README.md.
 CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
