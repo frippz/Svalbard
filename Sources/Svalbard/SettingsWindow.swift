@@ -32,8 +32,9 @@ struct S3AccessKeyView: View {
         .task { await settings.load() }
         // Cmd-Q closes the window under an open sheet. Without this the sheet,
         // with the secret typed in it, was there again in the next window
-        // (seen on macOS 27.3).
+        // (seen on macOS 27.3; unverified as a guarantee).
         .onDisappear {
+            settings.clearEntry()
             isEntering = false
             isConfirmingRemoval = false
         }
@@ -86,7 +87,8 @@ private struct S3AccessKeyEntry: View {
         }
         .formStyle(.grouped)
         // A save cannot be called back once it has started, so the sheet
-        // stays until it ends.
+        // stays until it ends. Cmd-Q still closes it; a failure is then logged
+        // and shown when Settings next opens.
         .disabled(settings.isWorking)
         .interactiveDismissDisabled(settings.isWorking)
         .frame(width: 440)

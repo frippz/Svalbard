@@ -111,6 +111,14 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 5))
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(waitForActivationPolicy(.regular))
+
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(waitForActivationPolicy(.accessory))
+        extra.click()
+        extra.menuItems["Settings…"].click()
+        XCTAssertTrue(app.staticTexts["Amazon S3 Access Key"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(waitForActivationPolicy(.regular))
     }
 
     @MainActor
@@ -125,7 +133,8 @@ final class LaunchTests: XCTestCase {
     }
 
     /// Reads it from outside the app, as the Dock does: a regular app has a
-    /// Dock icon and an accessory app has none.
+    /// Dock icon and an accessory app has none
+    /// (https://developer.apple.com/documentation/appkit/nsapplication/activationpolicy-swift.enum).
     @MainActor
     private func waitForActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
         let matches = NSPredicate { _, _ in
