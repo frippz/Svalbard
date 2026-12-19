@@ -22,7 +22,8 @@ file matched its source. The waits were 8 to 9 hours at the Standard tier and
 ## Assumptions
 
 - One region, one account and one run stand for Deep Archive in general. AWS
-  promises only the maximum waits.
+  documents only the
+  [longest waits](../0002-glacier-restic/README.md#what-each-storage-class-needs).
 - 1 GiB of random data in 16 MiB packs behaves like a larger repository,
   apart from the time to download it.
 
@@ -57,7 +58,7 @@ Everything in this section is **Verified** unless marked otherwise.
 | --- | --- | --- | --- | --- | --- | --- |
 | core, one file | 24 MiB, 4 packs | upload | Standard | 8 h 23 min | 7 | checksum matches |
 | core, all | 496 MiB, 27 more packs | upload | Standard | 8 h 29 min | 1 stopped, then 7 | all files match; `check --read-data` read 34 of 34 packs |
-| bulk | 256 MiB, 16 packs | upload | Bulk | between 35 h 12 min and 37 h 25 min | see below | all files match; 17 of 17 packs |
+| bulk | 256 MiB, 16 packs | upload | Bulk | between 35 h 12 min and 37 h 25 min | 1 stopped, 26 expired, then 1 the next day | all files match; 17 of 17 packs |
 | lifecycle | 256 MiB, 16 packs | lifecycle rule | Standard | 8 h 38 min | 1 stopped, then 7 | all files match; 17 of 17 packs |
 
 "Match" means a SHA-256 manifest of the source and, for whole snapshots,
@@ -79,17 +80,19 @@ seconds.
    a data pack failed with `InvalidObjectState`.
 3. **While archived.** `snapshots`, `check` and an 8 MiB incremental backup
    succeeded without the flag and without a retrieval.
-4. **Restore without `s3-restore`.** restic does not fail. It retries each
-   pack with growing delays and prints "The operation is not valid for the
-   object's storage class", without naming Glacier, the flag or a way forward.
-   The log covers the first 2.5 minutes of 10.
+4. **Restore without `s3-restore`.** restic retried the packs with growing
+   delays and printed "The operation is not valid for the object's storage
+   class", without naming Glacier, the flag or a way forward. It had not failed
+   when the log ends, after 2.5 of the planned 10 minutes.
 5. **One file.** restic asked for the 4 packs that hold the file and left the
    other 28 archived.
 6. **Resuming.** After an interrupt during the wait, S3 went on with all 27
    retrievals. Each rerun waited for them and the seventh restored everything.
    That no pack was requested twice is **Documented**
    ([how a warm-up works](../0002-glacier-restic/README.md#restics-cold-storage-support));
-   restic does not log its requests.
+   restic does not log its requests. The script read each pack's state with
+   `head-object` before and after a restore and after the interrupt, not
+   during the waits.
 7. **Verification** is in the table above. `check --read-data` retrieved the
    one pack no restore had asked for.
 8. **Prune.** After the first snapshot was forgotten,
@@ -123,8 +126,8 @@ None of these harmed the data, but each ended a run or misled its user.
   remaining attempts in 12 seconds.
 - **An expired run leaves its lock behind,** because removing it needs the
   same credentials. Restores still ran beside the leftover locks, but `check`
-  refused with exit 11 until `restic unlock` had removed them: 12 in core and
-  26 in bulk.
+  refused core with exit 11 until `restic unlock` had removed 12 of them. Bulk
+  had 26, removed before its check.
 - **Expired credentials look like damage.** `check --read-data` lost its
   credentials while waiting, read 0 of 34 packs and printed "The repository is
   damaged and must be repaired". The same check later read all 34 without an
@@ -135,8 +138,9 @@ None of these harmed the data, but each ended a run or misled its user.
 
 ### A copy can outlive its expiry date
 
-The copies of core's packs had the expiry date 19 December, 00:00. At 08:19 S3
-still listed all 32 as restored, and at 08:22 a plain read of one succeeded.
+At 08:19 on 19 December S3 still listed all 32 of core's archived packs as
+restored. At 08:22 a plain read of one succeeded, and the same reply gave its
+expiry date as 00:00 that day.
 So the date is not the moment a copy stops being readable.
 
 Asking again before that date moved it on by a day, without a new wait.

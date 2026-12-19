@@ -201,8 +201,8 @@ accepted:
 
 In #8 a one-file restore finished after 7 runs and 8.4 hours, with matching
 checksums (seen in #8). Reruns follow the retry delays above and then every
-hour. #8's script retried without a delay and used up 60 attempts in 12 seconds
-once its login had expired (seen in #8).
+hour. #8's script retried without a delay and used up its last 34 attempts in 12
+seconds once its login had expired (seen in #8).
 
 **Progress.** restic prints only how many packs it waits for
 ([s3-restore](research/0002-glacier-restic/README.md#restics-cold-storage-support)).
