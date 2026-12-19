@@ -9,7 +9,8 @@ and are APFS snapshots feasible and necessary for the first version? Ticket:
 In short: the first version does not need them. Files that change during a
 backup can be saved in a broken state, and restic does not say so, but
 creating a snapshot of our own needs root and an entitlement that Apple must
-grant. Everything after creation works without either.
+grant. On a disk image the user owns, mounting and deleting one needs neither;
+on the startup volume, deleting one probably does.
 
 ## Sources
 
@@ -51,14 +52,17 @@ docs/research/0001-backup-engine-evaluation/scripts/fetch-engines.sh
 docs/research/0004-apfs-snapshots/scripts/run-experiment.py
 ```
 
-[`run-experiment.py`](scripts/run-experiment.py) works only on disk images it
-creates in a temporary directory and removes on exit, without root. It has
-two parts, which can be run alone by name:
+[`run-experiment.py`](scripts/run-experiment.py) writes, erases and deletes
+only on disk images it creates in a temporary directory and removes on exit,
+without root. Outside them it opens macOS's privacy database, without reading
+it, to learn whether it has Full Disk Access, and runs one short `launchd` job
+that does the same and mounts a snapshot. It has two parts, which can be run
+alone by name:
 
-- **`snapshots`** tries each way to create a snapshot, through
-  [`snap.c`](scripts/snap.c) for the system calls, then lists, mounts, reads
-  and deletes one. It also covers a second volume, a killed reader, an image
-  detached and attached again, and HFS+ and ExFAT volumes.
+- **`snapshots`** tries to create a snapshot with the system calls, through
+  [`snap.c`](scripts/snap.c), then lists, mounts, reads and deletes one that
+  `asr` made. It also covers a killed reader, an image detached and attached
+  again, and HFS+ and ExFAT volumes.
 - **`copies`** runs [`writer.py`](scripts/writer.py), which keeps writing to a
   60 MB SQLite database in WAL mode and to two files that are always written
   in the same order. Each method copies the directory 12 times, and every copy
@@ -66,14 +70,14 @@ two parts, which can be run alone by name:
   0, all transactions committed before the copy began, and the order of the
   two files.
 
-The images get their snapshot from `asr`, Apple's volume replication tool. It
-leaves a snapshot on the volume it copies to, which is the only way found to
-get one without root. It erases that volume, so it is a test aid, not a backup
-method.
+The images get their snapshot from `asr`, Apple's volume replication tool,
+which can leave one on the volume it copies to. It erases that volume, so it is
+a test aid, not a backup method.
 
 `tmutil localsnapshot` was not run. It snapshots every volume in the Time
 Machine backup (`tmutil(8)`), so it would have touched the startup volume,
-which the ticket forbids.
+which the ticket forbids. `tmutil deletelocalsnapshots` was not run either,
+because it deletes Time Machine's own snapshots.
 
 Run on 2026-12-19 on an Apple silicon Mac with macOS 27.3 (26C62), restic
 0.20.0 and Python 3.12.13 with SQLite 3.50.4. The process running the script
@@ -88,11 +92,12 @@ had Full Disk Access. Each part takes one to two minutes.
 | Create | `fs_snapshot_create` | root and an entitlement | `EPERM` as the user. **Verified** |
 | Create | the same, ad-hoc signed with the entitlement | Apple's grant | killed at launch. **Verified** |
 | Create | `tmutil localsnapshot` | Time Machine includes the volume | not run. **Documented** |
-| List | `fs_snapshot_list`, `diskutil apfs listSnapshots` | nothing | works. **Verified** |
+| List | `fs_snapshot_list`, `diskutil apfs listSnapshots` | nothing, though the manual says root and an entitlement | works. **Verified** |
 | Mount | `fs_snapshot_mount` | root and an entitlement | `EPERM`. **Verified** |
 | Mount | `mount_apfs -s` | nothing on a disk image; Full Disk Access on the startup volume | works on the image, read-only. **Verified** |
 | Delete | `fs_snapshot_delete` | root and an entitlement | `EPERM`. **Verified** |
 | Delete | `diskutil apfs deleteSnapshot` | owning the disk | works on the image. **Verified** |
+| Delete | `tmutil deletelocalsnapshots` | a Time Machine snapshot | not run. **Documented** |
 
 - **The entitlement** is `com.apple.developer.vfs.snapshot`. The manual page
   says all the snapshot calls need superuser privileges and an additional
@@ -112,22 +117,25 @@ had Full Disk Access. Each part takes one to two minutes.
 
 - A mounted snapshot cannot be deleted: `diskutil` fails with "busy
   (mounted)". **Verified**.
-- Nothing cleans up after a crash. When the process reading a snapshot was
-  killed, the mount and the snapshot stayed. After the image was detached and
-  attached again, as after a restart, the mount was gone and the snapshot was
-  still there. It could then be deleted. **Verified**. A forced detach was
-  refused while the snapshot was mounted. **Verified**.
+- Nothing cleaned up when the process reading a snapshot was killed: the mount
+  and the snapshot stayed. **Verified**.
+- The snapshot was still there after the image was detached and attached again,
+  and could then be deleted. **Verified**. A forced detach was refused while the
+  snapshot was mounted. **Verified**.
+- The snapshot was marked purgeable, so macOS may remove it when space runs
+  low. **Verified** that it is marked; the effect is **Unverified**.
 - So an app that makes snapshots must give them a name it recognises, and at
   launch unmount and delete its own. A snapshot that is left behind holds on to
   the space of files deleted since (`fs_snapshot_create(2)`). **Documented**.
 
 ### Several volumes
 
-A snapshot covers one volume. A second volume mounted in a folder of the first
-was an empty folder in the snapshot, and had no snapshot of its own.
-**Verified**. Each volume therefore needs its own snapshot, taken at a slightly
-different moment. No call for several volumes at once is in the manual pages.
-**Documented**.
+A snapshot covers one volume, the one whose root directory is given
+(`fs_snapshot_create(2)`). **Documented**. Each volume therefore needs its own,
+taken at a slightly different moment, and a volume mounted in a folder of
+another is not in the other's snapshot. No call for several volumes at once is
+in the manual pages. **Documented**; this experiment could not create snapshots
+of two live volumes.
 
 ### Time Machine
 
@@ -142,10 +150,10 @@ different moment. No call for several volumes at once is in the manual pages.
 - Borrowing these snapshots works for others: a restic user reports
   `tmutil localsnapshot /`, then `mount_apfs -s`, with Full Disk Access
   ([thread](https://forum.restic.net/t/utilizing-macos-local-apfs-snapshots-for-restic-backups/4232)).
-  **Documented**. The cost is that Svalbard would depend on the user's Time
-  Machine settings, add to Time Machine's snapshots, and have to delete them by
-  date with `tmutil deletelocalsnapshots`, which could also hit Time Machine's
-  own.
+  **Documented**. The cost: Svalbard would depend on the user's Time Machine
+  settings and snapshot volumes the plan does not cover. To clean up it would
+  run `tmutil deletelocalsnapshots` with the date, which deletes the snapshots
+  of that date on every mounted disk (`tmutil(8)`). **Documented**.
 
 ### Privacy access
 
@@ -165,10 +173,10 @@ experience; its details are to come
 
 | Method | Broken copies of 12 | What was wrong |
 | --- | --- | --- |
-| Copy of the database file alone | 9 | committed transactions missing |
+| Copy of the database file alone | 6 | committed transactions missing |
 | Copy of all files, as fast as possible | 0 | |
-| Copy of all files, the database read over a second | 12 | balances did not add up |
-| `clonefile` of each file | 10 | the two files out of order |
+| Copy of all files, the database read over a second | 12 | balances did not add up in 12, transactions missing in 1 |
+| `clonefile` of each file | 9 | files out of order in 9, balances wrong in 1 |
 | SQLite's backup API, database only | 0 | |
 | `restic backup`, then restore | 12 | files out of order in 12, balances wrong in 1 |
 | `asr`, which copies the whole volume at one moment | 0 of 1 | |
@@ -181,9 +189,10 @@ without pause.
   **Verified**. Before reading a file it checks only that it is still a regular
   file
   ([archiver.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/archiver/archiver.go#L557-L588)).
-  In one of three runs of the experiment some backups exited 3 instead, the
-  code for files that could not be read. **Verified**; the file was not
-  recorded.
+  **Documented**. In an earlier run some backups exited 3 instead
+  (**Verified**), which means that some files could not be read
+  ([exit codes](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L148-L176)).
+  **Documented**.
 - **SQLite's integrity check does not notice either.** No broken copy failed
   it; only the balances showed the damage. **Verified**. SQLite warns that a
   backup made during a transaction may mix old and new content
@@ -213,7 +222,7 @@ the live files, so Svalbard needs that path whatever it does on APFS.
 - restic stores the path it reads, so the repository would hold the snapshot's
   mount point instead of the user's folder. **Verified**.
 - With the snapshot mounted twice at one path, restic saw the file as
-  unmodified but all 9 folders as changed. **Verified**. The cause was not
+  unmodified but every folder as changed. **Verified**. The cause was not
   investigated.
 
 ## Limitations
@@ -221,6 +230,8 @@ the live files, so Svalbard needs that path whatever it does on APFS.
 - No snapshot was created on a live volume by this experiment's own call, so
   creating, and everything on the startup volume, rests on documentation.
 - The root half of the requirement was not tested; nothing ran as root.
+- No restart or power cut was simulated: the image was detached normally once
+  its snapshot was unmounted.
 - The writer never pauses, which is harsher than normal use.
 - Only SQLite and a pair of files were tested. Photo libraries and other apps'
   formats were not.
@@ -245,9 +256,9 @@ the live files, so Svalbard needs that path whatever it does on APFS.
 - The risk must not be silent, because restic's is. After a backup Svalbard
   can compare the files it saved with the disk, and report those modified
   after the run began as possibly inconsistent.
-- Borrowing Time Machine's snapshots is not worth it: it ties Svalbard to
-  another product's settings, and cleaning up could delete the user's own
-  snapshots.
+- Borrowing Time Machine's snapshots is not worth it for the first version: it
+  ties Svalbard to the user's Time Machine settings, and takes and deletes
+  snapshots on volumes the plan does not cover.
 
 **What snapshot support would take later:**
 
@@ -262,7 +273,7 @@ the live files, so Svalbard needs that path whatever it does on APFS.
 
 - A new issue: report files that changed during a backup, in the backup's
   result and in the log.
-- A new issue in `ready-for-human`: once there is a paid membership, ask Apple
+- A new issue: once there is a paid membership, ask Apple
   for the snapshot and Full Disk Access entitlements.
 - An ADR that the first version reads live files, if a maintainer accepts the
   recommendation.

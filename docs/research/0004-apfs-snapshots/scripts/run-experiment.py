@@ -5,11 +5,14 @@ Run from the repository root, after the engine evaluation's fetch-engines.sh:
 
     docs/research/0004-apfs-snapshots/scripts/run-experiment.py [snapshots] [copies]
 
-Everything happens on disk images this script creates in a fresh temporary
-directory and removes on exit. It needs no root. Each part takes one to two
+Everything it writes, erases or deletes is on disk images this script creates
+in a fresh temporary directory and removes on exit. Outside them it only opens
+macOS's privacy database, to learn whether it has Full Disk Access, without
+reading it, and runs one short `launchd` job. It needs no root. Each part takes one to two
 minutes, and the two can run side by side. It never calls
 `tmutil localsnapshot`, which would snapshot the startup volume, and erases or
-deletes only on a device that its own images supplied.
+deletes only on a device that one of its own attached images supplies at that
+moment.
 """
 import os
 import plistlib
@@ -26,9 +29,7 @@ RESTIC = os.path.join(HERE, "../../0001-backup-engine-evaluation/out/bin/restic"
 ROUNDS = 12
 ENTITLEMENT = {"com.apple.developer.vfs.snapshot": True}
 
-work = os.path.realpath(tempfile.mkdtemp(prefix="svalbard-0004-"))
-images = []  # whole-disk devices attached by this script
-owned = set()  # every device those attachments supplied
+work = None  # the temporary directory, set by main
 children = []
 
 
@@ -64,21 +65,31 @@ def attach(image, mountpoint):
     os.makedirs(mountpoint, exist_ok=True)
     found = plist("hdiutil", "attach", "-plist", "-nobrowse", "-owners", "on",
                   "-mountpoint", mountpoint, image)["system-entities"]
-    devices = [e["dev-entry"] for e in found]
-    whole = min(devices, key=len)
-    images.append(whole)
-    owned.update(devices)
     return next(e["dev-entry"] for e in found if e.get("mount-point"))
+
+
+def attached():
+    """This script's attached images and their devices now. Asked each time,
+    because macOS gives a freed device number to the next disk."""
+    return {i["image-path"]: [e["dev-entry"] for e in i["system-entities"]]
+            for i in plist("hdiutil", "info", "-plist")["images"]
+            if os.path.realpath(i["image-path"]).startswith(work + "/")}
+
+
+def detach(image, check=True):
+    devices = next((d for path, d in attached().items() if os.path.realpath(path) == image), None)
+    if devices:
+        return run("hdiutil", "detach", "-force", "-quiet", min(devices, key=len), check=check)
 
 
 def image(name, fs="APFS", size="300m"):
     path = f"{work}/{name}.dmg"
     run("hdiutil", "create", "-quiet", "-size", size, "-fs", fs, "-volname", name, path, check=True)
-    return path, attach(path, f"{work}/{name}")
+    return attach(path, f"{work}/{name}")
 
 
 def mine(device):
-    if device not in owned:
+    if not any(device in devices for devices in attached().values()):
         raise RuntimeError(f"{device} does not belong to this experiment")
     return device
 
@@ -115,20 +126,29 @@ def mount_snapshot(volume, snapshot, directory):
 
 
 def cleanup():
+    """Removes everything the run made; returns whether that worked."""
     for child in children:
         child.kill()
-    for _ in range(2):  # a snapshot mount holds its volume, so a second pass may be needed
+    try:
         for line in run("mount").stdout.splitlines():
             where = line.split(" on ", 1)[1].rsplit(" (", 1)[0]
             if where.startswith(work + "/") and "@/dev/" in line.split(" on ")[0]:
                 run("umount", "-f", where)
-        for whole in images:
-            run("hdiutil", "detach", "-force", "-quiet", whole)
-    left = [d for d in images if run("diskutil", "info", d).returncode == 0]
-    if left or any(work in line for line in run("mount").stdout.splitlines()):
-        print(f"CLEANUP INCOMPLETE: {left} and {work} remain", file=sys.stderr)
-        return
+        for path in attached():
+            detach(os.path.realpath(path), check=False)
+        left = list(attached()) or [x for x in run("mount").stdout.splitlines() if work in x]
+    except (subprocess.SubprocessError, OSError) as e:
+        left = [e]
+    if left:
+        print(f"CLEANUP INCOMPLETE: {left}, {work} kept", file=sys.stderr)
+        return False
     shutil.rmtree(work)
+    return True
+
+
+def restic_env(repository):
+    return {"HOME": f"{work}/home", "RESTIC_PASSWORD": "disposable", "PATH": "/usr/bin:/bin",
+            "RESTIC_REPOSITORY": f"{work}/{repository}", "TMPDIR": work}
 
 
 def full_disk_access():
@@ -143,7 +163,7 @@ def full_disk_access():
 def without_full_disk_access(*args):
     """Runs a command as a launchd job, which does not inherit this process's privacy access."""
     label, log = f"svalbard-0004-{os.getpid()}", f"{work}/job.log"
-    probe = "cat '/Library/Application Support/com.apple.TCC/TCC.db' >/dev/null 2>&1 && echo FDA yes || echo FDA no"
+    probe = "(: < '/Library/Application Support/com.apple.TCC/TCC.db') 2>/dev/null && echo FDA yes || echo FDA no"
     script = f'{probe}; "$@" 2>&1; echo "exit $?"; echo finished; sleep 60'
     try:
         run("launchctl", "submit", "-l", label, "-o", log, "--", "/bin/sh", "-c", script, "sh", *args, check=True)
@@ -172,7 +192,7 @@ def build_snap():
         f"{work}/snap-entitled", check=True)
 
 
-def methods(source, source_dir, target, target_dir):
+def snapshot_steps(source, source_dir, target, target_dir):
     snap, entitled = f"{work}/snap", f"{work}/snap-entitled"
     say("\n== Creating a snapshot")
     show("fs_snapshot_create, no entitlement", snap, "create", source_dir, "svalbard-test")
@@ -180,12 +200,10 @@ def methods(source, source_dir, target, target_dir):
     show("tmutil isexcluded (is the image in Time Machine?)", "tmutil", "isexcluded", source_dir)
     with open(f"{source_dir}/note", "w") as f:
         f.write("before")
-    os.mkdir(f"{source_dir}/nested")
     r = replicate(source, target, target_dir)
     say(f"  asr replication to a second image: exit {r.returncode}; snapshots on source {len(snapshots(source))}, on target {len(snapshots(target))}")
     if r.returncode:
         raise RuntimeError(r.stdout + r.stderr)
-    remount(source, source_dir)
     s = snapshots(target)[0]
 
     say("\n== Listing, mounting and deleting it")
@@ -205,29 +223,11 @@ def methods(source, source_dir, target, target_dir):
     show("fs_snapshot_delete", snap, "delete", target_dir, s["SnapshotName"])
     show("diskutil deleteSnapshot while mounted", *delete(target, s))
 
-    say("\n== A second volume inside the first")
-    container = plist("diskutil", "info", "-plist", target)["APFSContainerReference"]
-    mine(f"/dev/{container}")
-    nested = f"{target_dir}/nested"
-    run("diskutil", "apfs", "addVolume", container, "APFS", "Nested", "-nomount", check=True)
-    second = next(f"/dev/{v['DeviceIdentifier']}" for c in plist("diskutil", "apfs", "list", "-plist", container)["Containers"]
-                  for v in c["Volumes"] if v["Name"] == "Nested")
-    owned.add(second)
-    run("diskutil", "mount", "-mountOptions", "nobrowse", "-mountPoint", nested, second, check=True)
-    with open(f"{nested}/other", "w") as f:
-        f.write("on the second volume")
-    say(f"  live path holds {sorted(x for x in os.listdir(nested) if x[0] != '.')}, "
-        f"the same path in the snapshot {os.listdir(where + '/nested')}")
-    say(f"  snapshots: first volume {len(snapshots(target))}, second volume {len(snapshots(second))}")
-    # Gone before the image is attached again, or hdiutil may mount it in place of the first volume.
-    run("diskutil", "apfs", "deleteVolume", mine(second), check=True)
-
     say("\n== restic reading the snapshot, mounted twice at one path")
-    env = {"HOME": f"{work}/home", "RESTIC_PASSWORD": "disposable", "PATH": "/usr/bin:/bin",
-           "RESTIC_REPOSITORY": f"{work}/repo-paths", "TMPDIR": work}
+    env = restic_env("repo-paths")
     run(RESTIC, "init", env=env, check=True)
     for label in ("first mount", "second mount"):
-        out = run(RESTIC, "backup", f"{where}/note", f"{where}/nested", env=env, check=True).stdout
+        out = run(RESTIC, "backup", f"{where}/note", env=env, check=True).stdout
         say(f"  {label}: " + "; ".join(" ".join(x.split()) for x in out.splitlines() if x.startswith(("Files", "Dirs"))))
         run("umount", where, check=True)
         run(*mount_snapshot(target_dir, s, where), check=True)
@@ -240,17 +240,16 @@ def methods(source, source_dir, target, target_dir):
     holder.send_signal(signal.SIGKILL)
     holder.wait()
     say(f"  reader killed: snapshot still mounted {os.path.ismount(where)}, still listed {len(snapshots(target)) == 1}")
-    for label, force_first in (("after a clean unmount", False), ("after a refused forced detach", True)):
+    for label, force_first in (("after the snapshot was unmounted", False), ("after a refused forced detach", True)):
         if not snapshots(target):
             say("  the snapshot is gone, nothing left to test")
             break
-        whole = images[-1]
         if force_first:
             run(*mount_snapshot(target_dir, s, where), check=True)
-            show("image detached by force while the snapshot is mounted", "hdiutil", "detach", "-force", "-quiet", whole)
+            r = detach(f"{work}/target.dmg", check=False)
+            say(f"  image detached by force while the snapshot is mounted: exit {r.returncode}")
         run("umount", "-f", where)
-        run("hdiutil", "detach", "-force", "-quiet", whole, check=True)
-        images.remove(whole)
+        detach(f"{work}/target.dmg")
         target = attach(f"{work}/target.dmg", target_dir)
         say(f"  image attached again {label}: {len(snapshots(target))} snapshot(s)")
     for left in snapshots(target):
@@ -263,7 +262,7 @@ def methods(source, source_dir, target, target_dir):
 def other_filesystems():
     say("\n== Volumes of other formats")
     for name, fs in (("apfs", "APFS"), ("hfs", "HFS+"), ("exfat", "ExFAT")):
-        _, device = image(name, fs, "40m")
+        device = image(name, fs, "40m")
         where = mounted_at(device)
         with open(f"{where}/a", "w") as f:
             f.write("x")
@@ -272,8 +271,10 @@ def other_filesystems():
             f"{run(work + '/snap', 'clone', where + '/a', where + '/b').stdout.strip()}")
 
 
-def committed(source_dir):
+def committed(source_dir, writer):
     while True:
+        if writer.poll() is not None:
+            raise RuntimeError("the writer died")
         try:
             with open(f"{source_dir}/committed") as f:
                 return int(f.read())
@@ -295,10 +296,14 @@ def judge(copy, at_least):
         db.close()
     except sqlite3.DatabaseError as e:
         wrong.append(f"cannot be read ({e})")
-    if os.path.exists(f"{copy}/pair"):
+    if not os.path.exists(f"{copy}/pair"):
+        return wrong
+    try:
         with open(f"{copy}/pair/first") as a, open(f"{copy}/pair/second") as b:
             if int(a.read()) < int(b.read()):
                 wrong.append("file pair out of order")
+    except FileNotFoundError:
+        wrong.append("file missing")
     return wrong
 
 
@@ -307,10 +312,9 @@ def consistency(source, source_dir, target, target_dir):
     data = f"{source_dir}/data"
     writer = subprocess.Popen([sys.executable, f"{HERE}/writer.py", data])
     children.append(writer)
-    committed(source_dir)
+    committed(source_dir, writer)
     time.sleep(1)
-    env = {"HOME": f"{work}/home", "RESTIC_PASSWORD": "disposable", "PATH": "/usr/bin:/bin",
-           "RESTIC_REPOSITORY": f"{work}/repo", "TMPDIR": work}
+    env = restic_env("repo")
     run(RESTIC, "init", env=env, check=True)
     # Copies go beside the data, on the same volume, as clones require.
 
@@ -363,7 +367,8 @@ def consistency(source, source_dir, target, target_dir):
         out = run(RESTIC, "backup", ".", cwd=data, env=env)
         codes.append(out.returncode)
         refused.extend(x.strip() for x in out.stderr.splitlines() if x.startswith("error:"))
-        run(RESTIC, "restore", "latest", "--target", copy, env=env, check=True)
+        saved = [x.split()[1] for x in out.stdout.splitlines() if x.startswith("snapshot ") and x.endswith(" saved")]
+        run(RESTIC, "restore", saved[0], "--target", copy, env=env, check=True)
 
     for label, method in (("copy of app.db alone", database_only), ("copy of all files, fast", files),
                           ("copy of all files over a second", slowly),
@@ -373,7 +378,7 @@ def consistency(source, source_dir, target, target_dir):
         for n in range(ROUNDS):
             copy = f"{source_dir}/copy"
             os.mkdir(copy)
-            least = committed(source_dir)
+            least = committed(source_dir, writer)
             method(copy)
             wrong = judge(copy, least)
             bad += bool(wrong)
@@ -386,7 +391,7 @@ def consistency(source, source_dir, target, target_dir):
         say(f"  {label}: {bad} of {ROUNDS} inconsistent ({detail}){extra} [{time.time() - started:.0f} s]")
 
     say("\n== The whole volume frozen at one moment")
-    least = committed(source_dir)
+    least = committed(source_dir, writer)
     r = replicate(source, target, target_dir)
     say(f"  asr of the volume while it is written: exit {r.returncode}; {(r.stdout + r.stderr).strip().splitlines()[-1]}")
     say(f"  writer still running {writer.poll() is None}")
@@ -398,23 +403,28 @@ def main():
     parts = sys.argv[1:] or ["snapshots", "copies"]
     if set(parts) - {"snapshots", "copies"}:
         sys.exit("usage: run-experiment.py [snapshots] [copies]")
+    global work
     if not os.access(RESTIC, os.X_OK):
         sys.exit("Run docs/research/0001-backup-engine-evaluation/scripts/fetch-engines.sh first.")
+    work = os.path.realpath(tempfile.mkdtemp(prefix="svalbard-0004-"))
+    clean = False
     for number in (signal.SIGTERM, signal.SIGALRM, signal.SIGHUP):
         signal.signal(number, lambda n, _: sys.exit(f"stopped by signal {n}"))  # so cleanup runs
     try:
         context()
         build_snap()
-        _, source = image("source", size="900m")
-        _, target = image("target", size="900m")
+        source = image("source", size="900m")
+        target = image("target", size="900m")
         source_dir, target_dir = f"{work}/source", f"{work}/target"
         if "snapshots" in parts:
-            target = methods(source, source_dir, target, target_dir)
+            target = snapshot_steps(source, source_dir, target, target_dir)
             other_filesystems()
         if "copies" in parts:
             consistency(source, source_dir, target, target_dir)
     finally:
-        cleanup()
+        clean = cleanup()
+    if not clean:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
