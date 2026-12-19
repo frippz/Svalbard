@@ -49,6 +49,7 @@ struct MenuBarMenu: View {
 
         Button("Open Svalbard", action: openSvalbard)
         Button("Settings…") {
+            NSApp.setActivationPolicy(.regular)
             NSApp.activate()
             openSettings()
         }
@@ -56,12 +57,12 @@ struct MenuBarMenu: View {
         Divider()
 
         Button("Quit Svalbard") { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
     }
 
     /// Activates the app first, since it is usually in the background when
     /// this menu is used. The UI tests check that it comes to the front.
     private func openSvalbard() {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         openWindow(id: SvalbardApp.mainWindowID)
     }

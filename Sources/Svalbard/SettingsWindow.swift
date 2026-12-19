@@ -30,6 +30,13 @@ struct S3AccessKeyView: View {
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
         .task { await settings.load() }
+        // Cmd-Q closes the window under an open sheet. Without this the sheet,
+        // with the secret typed in it, was there again in the next window
+        // (seen on macOS 27.3).
+        .onDisappear {
+            isEntering = false
+            isConfirmingRemoval = false
+        }
         .sheet(isPresented: $isEntering, onDismiss: settings.clearEntry) {
             S3AccessKeyEntry(settings: settings)
         }

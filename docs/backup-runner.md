@@ -5,9 +5,9 @@ survives sleep and long waits, and when it calls a run a success.
 
 **Proposed design; nothing here is built.** It assumes restic 0.20.0, as the
 proposed [ADR 0002](adr/0002-restic-engine.md) does, and is revised if
-[#10](https://github.com/frippz/Svalbard/issues/10) decides otherwise. It
-leaves which process runs backups, and how it is started, to
-[#5](https://github.com/frippz/Svalbard/issues/5).
+[#10](https://github.com/frippz/Svalbard/issues/10) decides otherwise.
+The runner lives in the app itself, which `launchd` starts, as
+[ADR 0005](adr/0005-launch-agent.md) decides.
 
 Backup plan, destination, backup set, repository, snapshot, retention rules and
 budget are in the [glossary](../GLOSSARY.md). A backup set is one plan at one
@@ -147,7 +147,10 @@ unverified, and the design does not depend on it.
 starts the next run. An interrupted backup uploads unfinished data again: after
 a stopped first backup of one 1 GiB file, restic added the whole file again
 ([interruption](research/0001-backup-engine-evaluation/README.md#cancellation-and-interruption)).
-What happens to a backup when the window closes or the app quits is #5's.
+Closing the windows does not touch a backup. When the app quits fully, it stops
+a running restic first
+([crash, quit and cancel](research/0005-background-execution/README.md#crash-quit-and-cancel)).
+[ADR 0005](adr/0005-launch-agent.md) says what quits it.
 
 ## Restoring from Glacier
 
@@ -266,7 +269,8 @@ unverified.
 
 If the Keychain refuses an item, the run does not start and the user is told.
 Ad-hoc signed builds may prompt again after each build (unverified); unattended
-runs need a stable signing identity, which #5 covers.
+runs need a stable signing identity
+([signing](research/0005-background-execution/README.md#signing)).
 
 ## Locks
 
@@ -338,8 +342,8 @@ they need a test before Svalbard supports them.
 
 ## Open questions
 
-- **#5:** which process hosts the runner, and Full Disk Access and Keychain
-  access from it.
+- **[#44](https://github.com/frippz/Svalbard/issues/44):** whether Full Disk
+  Access granted to Svalbard also covers restic.
 - **[#27](https://github.com/frippz/Svalbard/issues/27):** how to estimate the
   monthly S3 cost that a budget limits.
 - **#10:** accepting restic, and whether one early-deletion charge is
@@ -367,7 +371,7 @@ After #10 accepts the engine:
    copy.
 4. Confirm a backup, and clear stale locks.
 5. Mount guard for SMB shares, with a test of a real network drop.
-6. Scheduling, after #5.
+6. Scheduling, with the launch agent in #38.
 7. Removing old snapshots, after the open question above, and for budgets
    after #27.
 8. Archive restores: cost estimate, waiting and resuming, after #8.

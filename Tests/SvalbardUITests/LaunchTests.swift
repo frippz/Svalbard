@@ -44,6 +44,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(waitForActivationPolicy(.accessory))
         let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
         finder.activate()
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
@@ -87,5 +88,51 @@ final class LaunchTests: XCTestCase {
             XCTAssertTrue(extra.menuItems[title].waitForExistence(timeout: 5), title)
         }
         XCTAssertFalse(extra.menuItems["Reconnect NAS"].isEnabled)
+    }
+
+    @MainActor
+    func testCommandQClosesEveryWindowAndLeavesTheMenuBarExtra() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForActivationPolicy(.regular))
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["Amazon S3 Access Key"].waitForExistence(timeout: 10))
+
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(waitForActivationPolicy(.accessory))
+        let extra = app.statusItems["Svalbard"]
+        XCTAssertTrue(extra.waitForExistence(timeout: 5))
+
+        extra.click()
+        extra.menuItems["Open Svalbard"].click()
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(waitForActivationPolicy(.regular))
+    }
+
+    @MainActor
+    func testQuitSvalbardInTheMenuBarMenuEndsTheApp() {
+        let app = XCUIApplication()
+        app.launch()
+        let extra = app.statusItems["Svalbard"]
+        XCTAssertTrue(extra.waitForExistence(timeout: 10))
+        extra.click()
+        extra.menuItems["Quit Svalbard"].click()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    }
+
+    /// Reads it from outside the app, as the Dock does: a regular app has a
+    /// Dock icon and an accessory app has none.
+    @MainActor
+    private func waitForActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
+        let matches = NSPredicate { _, _ in
+            NSRunningApplication.runningApplications(withBundleIdentifier: "se.frodlund.Svalbard")
+                .contains { $0.activationPolicy == policy }
+        }
+        let expectation = XCTNSPredicateExpectation(predicate: matches, object: nil)
+        return XCTWaiter.wait(for: [expectation], timeout: 5) == .completed
     }
 }
