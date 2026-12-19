@@ -24,7 +24,7 @@ UNCLOSED = re.compile(rf"""(?:{QUOTES}|[^'")\\])*""")
 # A heredoc operator and its delimiter, but not a <<< here-string.
 HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s;&|<>()'"`\\])+)""")
 # What matters when looking for substitutions: escapes and continued lines,
-# single quotes, comments, backticks, the openers of substitutions, and the
+# '...' and $'...', comments, backticks, the openers of substitutions, and the
 # characters that change the nesting.
 SYNTAX = re.compile(
     r"""\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|(?<![^\s;&|()])\#[^\n]*"""
@@ -57,7 +57,7 @@ def unquote(word):
     def strip(match):
         ansi, single, double, escaped = match.groups()
         if ansi is not None:
-            return re.sub(r"\\(.)", lambda m: "\n" if m[1] == "n" else m[1], ansi, flags=re.S)
+            return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m[1], m[1]), ansi, flags=re.S)
         if double is not None:
             return re.sub(r"\\(.)", r"\1", double)
         return single if single is not None else escaped
@@ -71,7 +71,8 @@ def simple_commands(text):
     commands = [[]]
     for match in TOKEN.finditer(text):
         redirection, separator = match.groups()
-        if separator:
+        # The \; that ends a command of find -exec also starts a new one.
+        if separator or match.group(0) == r"\;":
             commands.append([])
         elif not redirection:
             commands[-1].append(Word(match.group(0)))
@@ -81,7 +82,8 @@ def simple_commands(text):
 def split_substitutions(text, start=0, heredoc=False):
     """The text with its continued lines joined and each substitution replaced
     by $_, the scripts in those substitutions, and where it ends: at the ) that
-    closes it, when `start` is not 0.
+    closes it, when `start` is not 0. Text after a # stays as it is, without
+    its quotes.
 
     The body of an unquoted heredoc has substitutions, but no quotes or comments.
     """
@@ -107,8 +109,11 @@ def split_substitutions(text, start=0, heredoc=False):
         elif quoted and found[0] in "$'#":  # Plain text: look again after it.
             position = match.start() + 1
             found = found[0]
-        # An unquoted comment is kept: a # can look like one, as in ${x%% #*},
-        # and dropping it would hide the flags after it.
+        elif found[0] == "#":
+            # Text that only looks like a comment, as in ${x%% #*}, may have
+            # flags after it, so it stays; but the apostrophe in a real one
+            # would pair up with a quote on a later line.
+            found = re.sub("['\"]", "", found)
         elif found == '"':
             quoted = heredoc or not quoted
         elif found == "(" and not quoted:
@@ -174,7 +179,8 @@ COMMIT_LONG_VALUE_OPTIONS = {
 
 
 def program(word):
-    """A command word with any subshell or substitution opener removed."""
+    """A command word with any subshell opener removed, and any substitution
+    opener, which is still there after a #."""
     return word.lstrip("($`{")
 
 

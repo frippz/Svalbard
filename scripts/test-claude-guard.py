@@ -93,6 +93,18 @@ CASES = [
     (REFUSED, 'eval "cd x; git" push --no-verify'),
     (ALLOWED, 'eval "git push"'),
 
+    # Commands that find runs.
+    (REFUSED, "find . -exec git add . \\; -exec git commit -n -m x \\;"),
+    (REFUSED, "find . -exec git add -- {} \\; -exec git push --no-verify \\;"),
+    (ALLOWED, "find . -execdir git config core.hooksPath \\;"),
+    (REFUSED, "git commit -m ';' -n"),
+
+    # Quotes in comments.
+    (REFUSED, "# don't\ngit commit -m 'x' -n"),
+    (REFUSED, "# don't\ngit push --no-verify\n# isn't"),
+    (REFUSED, "# say \"hi\ngit push --no-verify\n# bye\""),
+    (ALLOWED, "# don't\ngit commit -m 'why -n is blocked'"),
+
     # A # that starts no comment.
     (REFUSED, "git commit -m $'Don\\'t crash\\n\\nFixes #31' && git push --no-verify"),
     (REFUSED, "git commit -m $'fix: don\\'t crash (#31)' -n"),
