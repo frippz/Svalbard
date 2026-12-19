@@ -12,7 +12,10 @@ Every removal is logged.
 
 - The latest complete snapshot is never removed. A backup that
   [could not read every file](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/040_backup.rst)
-  is incomplete and removes nothing.
+  is incomplete and removes nothing. A backup is complete only when it read
+  every file and Svalbard has confirmed its snapshot at the destination. An
+  incomplete snapshot never takes a complete one's place in the retention
+  rules.
 - If removal cannot reach the budget, the budget removes nothing and
   Svalbard alerts the user. Snapshots share unchanged data, so
   [Arq's rule](https://www.arqbackup.com/documentation/arq7/English.lproj/createBackupPlan.html)
