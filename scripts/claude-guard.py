@@ -24,10 +24,10 @@ UNCLOSED = re.compile(rf"""(?:{QUOTES}|[^'")\\])*""")
 # A heredoc operator and its delimiter, but not a <<< here-string.
 HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s;&|<>()'"`\\])+)""")
 # What matters when looking for substitutions: escapes and continued lines,
-# '...' and $'...', comments, backticks, the openers of substitutions, and the
-# characters that change the nesting.
+# simple ${...}, '...' and $'...', a # and the rest of its line, backticks, the
+# openers of substitutions, and the characters that change the nesting.
 SYNTAX = re.compile(
-    r"""\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|(?<![^\s;&|()])\#[^\n]*"""
+    r"""\\.|\$\{[^}'"`$]*\}|\$'(?:\\.|[^'\\])*'|'[^']*'|\#[^\n]*"""
     r"""|`((?:\\.|[^`\\])*)`|[$<>]\(|["()]""",
     re.S,
 )
@@ -93,6 +93,9 @@ def split_substitutions(text, start=0, heredoc=False):
     position = start
     while match := SYNTAX.search(text, position):
         kept.append(text[position:match.start()])
+        # A comment starts only where a word does.
+        before = next(filter(None, reversed(kept)), " ")
+        in_word = before[0] == "\\" or before[-1] not in " \t\n;&|()"
         position = match.end()
         found = match.group(0)
         if match.group(1) is not None:
@@ -106,12 +109,13 @@ def split_substitutions(text, start=0, heredoc=False):
             found = "$_"
         elif found == "\\\n":
             found = ""
-        elif quoted and found[0] in "$'#":  # Plain text: look again after it.
+        elif (quoted and found[0] in "$'#") or (in_word and found[0] == "#"):
+            # Plain text: look again after it.
             position = match.start() + 1
             found = found[0]
         elif found[0] == "#":
-            # Text that only looks like a comment, as in ${x%% #*}, may have
-            # flags after it, so it stays; but the apostrophe in a real one
+            # Text that only looks like a comment, as in ${x:-"${y%% #*}"}, may
+            # have flags after it, so it stays; but the apostrophe in a real one
             # would pair up with a quote on a later line, so unpaired quotes go.
             found = re.sub(rf"""({QUOTES})|['"]""", lambda m: m[1] or "", found)
         elif found == '"':
