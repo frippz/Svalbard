@@ -237,7 +237,14 @@ until_done() { # restic arguments...
     restic_ "$@" 2>&1 | tee "$run"
     rc=${PIPESTATUS[0]}; echo "exit $rc"
     [ "$rc" = 0 ] && return 0
+    if grep -q 'could not assume' "$run"; then
+      echo "UNEXPECTED: no role credentials; if the SSO login expired, run aws sso login --profile $SVALBARD_AWS_PROFILE, then rerun this step"
+      return "$rc"
+    fi
     grep -q -i -e ExpiredToken -e 'token.*expired' "$run" && [ $attempt -lt 60 ] || return "$rc"
+    # The expired run could not remove its own lock; unlock removes only
+    # stale locks, and the next run's exclusive lock would refuse it.
+    restic_ unlock || return 1
     attempt=$((attempt + 1))
   done
 }
@@ -493,6 +500,9 @@ verify() { # repository [one|all]
   repo_env "$1"
   local tier=Standard timeout=$timeout_standard
   [ "$1" = bulk ] && { tier=Bulk; timeout=$timeout_bulk; }
+  # A run whose credentials expired cannot remove its own lock; unlock
+  # removes only stale locks, which check's exclusive lock would refuse.
+  restic_ unlock || die "unlock failed"
   # shellcheck disable=SC2086
   RESTIC_FEATURES=s3-restore until_done $(cold_restore_opts "$tier" "$timeout") check --read-data ||
     die "check --read-data failed"
