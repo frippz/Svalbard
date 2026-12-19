@@ -10,7 +10,7 @@ import UserNotifications
 let role = CommandLine.arguments.dropFirst().first ?? "app"
 let logPath = CommandLine.arguments.dropFirst(2).first ?? "/dev/stdout"
 let name = Bundle.main.bundleIdentifier!  // run it from the app that run.py builds
-nonisolated(unsafe) let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: name, kSecAttrAccount: "test"]
+nonisolated(unsafe) let keychainItem: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: name, kSecAttrAccount: "test"]
 let agents = ["app", "tool"].map { SMAppService.agent(plistName: "\(name).\($0).plist") }
 
 func log(_ text: String) {
@@ -46,7 +46,7 @@ func fullDiskAccess() -> String {
 func keychain() -> String {
     SecKeychainSetUserInteractionAllowed(false)  // an error instead of a prompt
     var result: CFTypeRef?
-    let status = SecItemCopyMatching(item.merging([kSecReturnData: true]) { $1 } as CFDictionary, &result)
+    let status = SecItemCopyMatching(keychainItem.merging([kSecReturnData: true]) { $1 } as CFDictionary, &result)
     guard status == errSecSuccess else { return "\(status) \(SecCopyErrorMessageString(status, nil) as String? ?? "")" }
     return (result as? Data) == Data("disposable".utf8) ? "read" : "wrong value"
 }
@@ -101,10 +101,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
             if CommandLine.arguments.count > 1, !twins.isEmpty {
                 let asked = twins.map { $0.terminate() }
                 log("another instance is running, asked it to quit: \(asked)")
-                for _ in 0..<50 where twins.contains(where: { kill($0.processIdentifier, 0) == 0 }) {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
-                log("the other instance is gone: \(!twins.contains { kill($0.processIdentifier, 0) == 0 })")
+                func gone() -> Bool { twins.allSatisfy { kill($0.processIdentifier, 0) != 0 } }
+                for _ in 0..<50 where !gone() { try? await Task.sleep(for: .milliseconds(100)) }
+                log("the other instance is gone: \(gone())")
             }
             startChild()
             await report()
@@ -135,6 +134,10 @@ switch role {
 case "register", "unregister":
     var failed = false
     for agent in agents {
+        if role == "unregister", [.notRegistered, .notFound].contains(agent.status) {
+            print("  nothing to unregister: \(describe(agent.status))")
+            continue
+        }
         do {
             if role == "register" { try agent.register() } else { try await agent.unregister() }
             print("  \(role) ok, now \(describe(agent.status))")
@@ -142,13 +145,13 @@ case "register", "unregister":
     }
     exit(failed ? 1 : 0)
 case "keychain-add":
-    print("  add: \(SecItemAdd(item.merging([kSecValueData: Data("disposable".utf8)]) { $1 } as CFDictionary, nil)); read back: \(keychain())")
+    print("  add: \(SecItemAdd(keychainItem.merging([kSecValueData: Data("disposable".utf8)]) { $1 } as CFDictionary, nil)); read back: \(keychain())")
 case "keychain-delete":
-    let status = SecItemDelete(item as CFDictionary)
+    let status = SecItemDelete(keychainItem as CFDictionary)
     print("  delete: \(status)")
     exit(status == errSecSuccess || status == errSecItemNotFound ? 0 : 1)
 case "child":
-    log("child started; responsible \(responsibleProcess()); Full Disk Access: \(fullDiskAccess())")
+    log("child started; \(getpgrp() == getpid() ? "own" : "shared") process group; responsible \(responsibleProcess()); Full Disk Access: \(fullDiskAccess())")
     onSignals { log("child got signal \($0)"); exit(130) }
     for _ in 0..<600 { try? await Task.sleep(for: .milliseconds(500)); if getppid() == 1 { log("child outlived its parent"); break } }
     for _ in 0..<60 { try? await Task.sleep(for: .milliseconds(500)) }

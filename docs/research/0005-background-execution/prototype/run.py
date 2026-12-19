@@ -11,7 +11,7 @@ it has seen with another signature (see Signing in the README). The script
 registers two launch agents named se.frodlund.svalbard-0005.NAME.*, adds one
 Keychain item of that name and posts quiet notifications. On exit it removes
 all of them and resets the privacy records of that bundle ID. macOS shows its own "background item added" message. Nothing is
-installed system-wide, and no setting is changed.
+installed system-wide, and no other setting is changed.
 """
 import os
 import plistlib
@@ -25,6 +25,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 IDENTITY = sys.argv[1] if len(sys.argv) > 1 else "-"
 PREFIX = "se.frodlund.svalbard-0005." + (sys.argv[2] if len(sys.argv) > 2 else "test")
+DOMAIN = f"gui/{os.getuid()}/{PREFIX}"
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 os.makedirs(f"{HERE}/../out", exist_ok=True)  # gitignored; not a temporary folder, see Notifications in the README
 work = os.path.realpath(tempfile.mkdtemp(prefix="svalbard-0005-", dir=f"{HERE}/../out"))
@@ -36,9 +37,8 @@ shown = 0
 
 def run(*args, check=False):
     r = subprocess.run(args, capture_output=True, text=True, timeout=60)
-    if check and r.returncode:  # without the arguments, which can hold the signing identity
-        error = r.stderr if IDENTITY == "-" else r.stderr.replace(IDENTITY, "IDENTITY")
-        raise RuntimeError(f"{args[0]} exited {r.returncode}: {error}")
+    if check and r.returncode:
+        raise RuntimeError(f"{args[0]} exited {r.returncode}: {r.stderr}")
     return r
 
 
@@ -71,12 +71,19 @@ def wait(text, seconds=25):
         print(f"  (nothing logged {text!r} in {seconds} s)", flush=True)
 
 
+def open_by_hand():
+    """Opens the app as a user would, without arguments, so it logs nowhere; returns its process."""
+    run("open", app)
+    time.sleep(3)
+    return int(run("pgrep", "-f", f"^{program}$", check=True).stdout)
+
+
 def pid(line):
     return int(line.split("]")[0].split()[-1])
 
 
 def launchctl_state(name):
-    out = run("launchctl", "print", f"gui/{os.getuid()}/{PREFIX}.{name}").stdout
+    out = run("launchctl", "print", f"{DOMAIN}.{name}").stdout
     keep = ("state =", "last exit code", "runs =", "program =", "spawn type")
     return "; ".join(x.strip() for x in out.splitlines() if x.strip().startswith(keep)).replace(work, "$WORK") or "not loaded"
 
@@ -101,7 +108,10 @@ def build():
         with open(f"{app}/Contents/Library/LaunchAgents/{PREFIX}.{name}.plist", "wb") as f:
             plistlib.dump({"Label": f"{PREFIX}.{name}", **job}, f)
     for path in (f"{app}/Contents/MacOS/tool", app):
-        run("codesign", "-s", IDENTITY, "-f", "-o", "runtime", "--timestamp=none", path, check=True)
+        try:
+            run("codesign", "-s", IDENTITY, "-f", "-o", "runtime", "--timestamp=none", path, check=True)
+        except (RuntimeError, subprocess.SubprocessError) as e:  # its text can hold the signing identity
+            sys.exit(f"codesign failed ({type(e).__name__}); run it by hand to see why")
     run(LSREGISTER, "-f", app, check=True)
 
 
@@ -109,7 +119,6 @@ def cleanup():
     """Undoes every step, whatever happens to the others; returns what failed."""
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM, signal.SIGHUP):
         signal.signal(number, signal.SIG_IGN)
-    domain = f"gui/{os.getuid()}/{PREFIX}"
     failed = []
 
     def step(name, *args, fine=(0,)):
@@ -126,10 +135,17 @@ def cleanup():
         step("privacy records", "tccutil", "reset", "All", PREFIX)
         step("Launch Services", LSREGISTER, "-u", app)
     for name in ("app", "tool"):  # normally gone by now, which is exit 3
-        step(f"job {name}", "launchctl", "bootout", f"{domain}.{name}", fine=(0, 3))
+        step(f"job {name}", "launchctl", "bootout", f"{DOMAIN}.{name}", fine=(0, 3))
     step("processes", "pkill", "-KILL", "-f", f"{os.path.basename(work)}/SvalbardProbe.app/", fine=(0, 1))
-    failed += [f"job {n} is still loaded" for n in ("app", "tool") if run("launchctl", "print", f"{domain}.{n}").returncode == 0]
-    shutil.rmtree(work, ignore_errors=True)
+    for name in ("app", "tool"):  # 113: no such job
+        step(f"job {name} is still loaded", "launchctl", "print", f"{DOMAIN}.{name}", fine=(113,))
+    if failed:
+        failed.append(f"kept {work}, to finish by hand")
+        return failed
+    try:
+        shutil.rmtree(work)
+    except OSError as e:
+        failed.append(f"folder: {e}")
     return failed
 
 
@@ -167,11 +183,15 @@ def main():
             wait("quitting")
             wait(None, 12)
             print("  launchd: " + launchctl_state("app"))
-            print("== The user opens the app, then launchd starts it too")
+            print("== The app is opened by hand, and crashes")
             os.remove(log + ".quit")
-            run("open", app)
-            time.sleep(2)
-            run("launchctl", "kickstart", f"gui/{os.getuid()}/{PREFIX}.app")
+            os.kill(open_by_hand(), signal.SIGKILL)
+            wait("[app", 15)  # launchd waits up to 10 s before it starts a job again
+            print("  launchd: " + launchctl_state("app"))
+            print("== The app is opened by hand, then registered")
+            probe("unregister")
+            open_by_hand()
+            probe("register")
             wait("other instance is gone", 10)
             wait("] ready", 10)
             print("  launchd: " + launchctl_state("app"))

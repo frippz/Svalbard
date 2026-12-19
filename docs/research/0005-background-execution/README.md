@@ -16,6 +16,8 @@ reopened by hand is not restarted after a crash until the next login.
 ## Sources
 
 - `launchd.plist(5)`: the manual page of macOS 27.3 (26C62).
+- `SMAppService.h`: the header of the ServiceManagement framework in the macOS
+  27.3 SDK. It states rules on signing and updates that the web pages leave out.
 - Apple, Service Management:
   [`SMAppService`](https://developer.apple.com/documentation/servicemanagement/smappservice),
   [`register()`](https://developer.apple.com/documentation/servicemanagement/smappservice/register()),
@@ -73,8 +75,8 @@ for restic. The script then:
 2. waits for the tool's scheduled run;
 3. kills the app while its child runs, and interrupts the leftover child;
 4. quits the app as a user would;
-5. opens the app by hand and has `launchd` start it too, as registering from an
-   open app does.
+5. opens the app by hand and kills it, to see whether `launchd` restarts it;
+6. unregisters the agents, opens the app by hand and registers them again.
 
 On exit it unregisters both agents, deletes the Keychain item, resets the
 privacy records of its own bundle ID, and reports any step that failed. Nothing
@@ -82,12 +84,13 @@ is installed system-wide, and no privacy access is granted.
 
 Run on 2026-12-19 on an Apple silicon Mac with macOS 27.3 (26C62) and Xcode
 27.3, signed ad hoc and with an Apple Development certificate. A run takes
-about 40 seconds. Three more cases were run with the same script:
+about a minute and a half. More cases, all but the last with the same script:
 
 - a second ad-hoc build under a bundle ID already used, by repeating `NAME`;
+- a second certificate build under a bundle ID already used, in the same way;
 - a certificate build under a bundle ID first used ad hoc;
-- an earlier version that built in a temporary folder and did not register the
-  app with Launch Services, where the app's notifications were refused.
+- an earlier version of the script, not kept, that built in a temporary folder
+  and did not register the app with Launch Services.
 
 ## Results
 
@@ -116,7 +119,8 @@ item, a launch agent or a launch daemon.
 ### What each process could do
 
 Both signings gave the same results. **Verified** for the app and the tool; a
-login item was not tried.
+login item was not tried, and should do what the app does, being the same
+program (**Unverified**).
 
 | | App as agent | Tool as agent |
 | --- | --- | --- |
@@ -161,25 +165,32 @@ The options that were not prototyped, from sources:
 - **Quit:** the app exited with 0 and stayed off. **Verified**. It starts again
   at the next login. **Documented**.
 - **restic outlives the app.** After a kill and after a quit, the child kept
-  running. **Verified**. That is in spite of `launchd.plist(5)`, where `launchd`
-  kills what is left of a dead job's process group (`AbandonProcessGroup`).
-  **Documented**. So the app must stop restic before it quits, and look for a
+  running. **Verified**. `launchd` kills only what is left of a dead job's
+  process group (`AbandonProcessGroup` in `launchd.plist(5)`, **Documented**),
+  and a child started with Foundation's `Process` was in a group of its own
+  (**Verified**). So the app must stop restic before it quits, and look for a
   leftover restic at launch, as the
   [runner design](../../backup-runner.md#shape) already says.
 - **Cancel:** SIGINT reached a child left over from a crash. **Verified**. The
-  app can send it the same way, to its own child or to a leftover one. restic's answer to SIGINT is in the
+  app should be able to send it to its own child in the same way
+  (**Unverified**). restic's answer to SIGINT is in the
   [engine evaluation](../0001-backup-engine-evaluation/README.md#cancellation-and-interruption).
 - **Opened while the agent runs:** macOS passed the open to the running instance
   and started no second one. **Verified**.
-- **Agent started while the app is open,** as when the user turns on automatic
+- **Registered while the app is open,** as when the user turns on automatic
   backups: `launchd` starts a second instance. In the prototype that instance
   asked the first to quit, waited until it was gone, and carried on as the one
-  `launchd` runs. **Verified**. Without this the first keeps running
-  unwatched. The first must stop a running restic before it quits, so Svalbard
-  should register only when no backup runs.
-- **Quit, then reopened by hand:** `launchd` did not start this instance, so
-  nothing restarts it after a crash until the next login. **Unverified**; the
-  script does not crash it.
+  `launchd` runs. **Verified**, with the registration made by a second process
+  of the same program. The first must stop a running restic before it quits, so
+  Svalbard should register only when no backup runs.
+- **Quit, then reopened by hand:** `launchd` does not watch this instance. After
+  it was killed, nothing started it again. **Verified**. At the next login
+  `launchd` starts the agent as usual. **Documented**.
+- **Updated:** when the agent's property list or executable changes, the app
+  must register it again "or it may not launch", and should unregister it first
+  (`SMAppService.h`). **Documented**. The agent here is the app itself, so every
+  update needs this. Whether unregistering stops the app that asks for it was
+  not tried. **Unverified**.
 
 ### Sleep, missed times and the network
 
@@ -205,7 +216,7 @@ The options that were not prototyped, from sources:
 | --- | --- | --- | --- |
 | Launch agent | first build only (**Verified**) | works (**Verified**) | should work (**Unverified**) |
 | Login item | should be as the agent (**Unverified**) | should work (**Unverified**) | should work (**Unverified**) |
-| Launch daemon | needs an admin's approval (**Documented**); signing needs not found | the same | the same |
+| Launch daemon | no, must be notarised (**Documented**) | no, must be notarised (**Documented**) | yes, with an admin's approval (**Documented**) |
 | XPC service | not registered, so signed as the app is (**Unverified**) | the same | the same |
 | Full Disk Access and Keychain kept between builds | no (**Unverified**) | should (**Unverified**) | should (**Unverified**) |
 | Notarised, for other people's Macs | no (**Documented**) | no (**Documented**) | yes (**Documented**) |
@@ -221,14 +232,17 @@ The options that were not prototyped, from sources:
   which comes with the paid membership
   ([memberships](https://developer.apple.com/support/compare-memberships/)).
   **Documented**.
-- The daemon's approval is in
+- Any app that uses `SMAppService` must be signed, and one that contains a
+  launch daemon must be notarised (`SMAppService.h`). The daemon's approval is in
   [`register()`](https://developer.apple.com/documentation/servicemanagement/smappservice/register()).
+  **Documented**.
 
 ## Limitations
 
 - Full Disk Access was never granted, so no process was seen using it.
 - Sleep, wake, logout, login and restart were not tested.
 - Launch daemons and XPC services were compared from documentation only.
+- No update of an installed app was tried.
 - The tool was a bare executable, signed on its own. Other packaging, such as a
   helper app with its own bundle, was not tried and may change its Keychain and
   notification results.
@@ -241,6 +255,8 @@ The options that were not prototyped, from sources:
 - How does a backup behave under the new "ask every time" choice, and how can
   Svalbard detect it?
 - Does the user expect "Quit" to stop backups?
+- Can the app unregister and register its own agent after an update without
+  stopping itself?
 
 ## Implications
 
@@ -255,6 +271,8 @@ The options that were not prototyped, from sources:
   backups until the next login, so the app must say so, and must stop a running
   restic first.
 - When `launchd` starts a second instance, that one takes over from the first.
+- After each update the app registers its agent again, and shows it when that
+  fails; otherwise backups could stop without notice.
 - The user can turn the agent off in System Settings
   ([`requiresApproval`](https://developer.apple.com/documentation/servicemanagement/smappservice/status-swift.enum/requiresapproval)).
   The app has to check its `status` and show that backups will not run.
@@ -269,8 +287,11 @@ The options that were not prototyped, from sources:
 - an app that is quit and reopened by hand must also be restarted after a
   crash: have the app hand over to `launchd`'s instance at launch, which was not
   tried, or use a separate agent;
+- registering again after an update proves unreliable: a separate
+  agent that the app registers, or a login item, which gives up the documented
+  restart after a crash;
 - backups must run with nobody logged in, or read other users' files: a launch
-  daemon;
+  daemon, which needs the paid membership;
 - APFS snapshots of our own: a root helper, see the research for
   [#4](https://github.com/frippz/Svalbard/issues/4);
 - crashes in the interface that keep interrupting backups: a separate process.
@@ -279,7 +300,8 @@ The options that were not prototyped, from sources:
 
 - An ADR that Svalbard runs as its own launch agent, if a maintainer accepts
   the recommendation.
-- A new issue: register the agent, show its status, and warn on quit.
+- A new issue: register the agent, again after each update, show its status,
+  and warn on quit.
 - A new issue: with the developer present, grant a signed build Full Disk
   Access and check that restic gets it, that a rebuild keeps it, and what "ask
   every time" does.
