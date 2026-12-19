@@ -58,7 +58,7 @@ Everything in this section is **Verified** unless marked otherwise.
 | --- | --- | --- | --- | --- | --- | --- |
 | core, one file | 24 MiB, 4 packs | upload | Standard | 8 h 23 min | 7 | checksum matches |
 | core, all | 496 MiB, 27 more packs | upload | Standard | 8 h 29 min | 1 stopped, then 7 | all files match; `check --read-data` read 34 of 34 packs |
-| bulk | 256 MiB, 16 packs | upload | Bulk | between 35 h 12 min and 37 h 25 min | 1 stopped, 26 expired, then 1 the next day | all files match; 17 of 17 packs |
+| bulk | 256 MiB, 16 packs | upload | Bulk | between 35 h 12 min and 37 h 25 min | 1 stopped, 26 expired, then 2 the next day | all files match; 17 of 17 packs |
 | lifecycle | 256 MiB, 16 packs | lifecycle rule | Standard | 8 h 38 min | 1 stopped, then 7 | all files match; 17 of 17 packs |
 
 "Match" means a SHA-256 manifest of the source and, for whole snapshots,
