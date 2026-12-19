@@ -29,7 +29,8 @@ across a repository would mix
 ## Consequences
 
 - Files in two plans are stored twice at a shared destination.
-- Dropping a folder, a destination or a plan deletes no backups. Deleting a
-  backup set's repository is a separate, confirmed step.
+- Dropping a folder, a destination or a plan deletes no backups. A dropped
+  folder's old backups expire through normal retention. Deleting a backup
+  set's repository is a separate, confirmed step.
 - All repositories share one encryption password, so one recovery kit covers
   them and one leak exposes them all.

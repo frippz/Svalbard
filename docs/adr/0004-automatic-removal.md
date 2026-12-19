@@ -4,12 +4,15 @@ status: accepted
 
 # Remove old snapshots automatically, within limits
 
-After a backup, Svalbard removes the snapshots that the backup set's
-retention rules no longer keep, then the oldest ones until it is within
-budget. The user approves the rules and budget once. Stricter ones show what
-would go and need a new approval. Every removal is logged.
+After a complete backup, Svalbard removes the snapshots that the backup
+set's retention rules no longer keep, then the oldest ones until it is
+within budget. The user approves the rules and budget once. Any change that
+would remove more snapshots shows what would go and needs a new approval.
+Every removal is logged.
 
-- The latest snapshot is never removed.
+- The latest complete snapshot is never removed. A backup that
+  [could not read every file](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/040_backup.rst)
+  is incomplete and removes nothing.
 - If removal cannot reach the budget, the budget removes nothing and
   Svalbard alerts the user. Snapshots share unchanged data, so
   [Arq's rule](https://www.arqbackup.com/documentation/arq7/English.lproj/createBackupPlan.html)
@@ -20,6 +23,7 @@ would go and need a new approval. Every removal is logged.
   so a long break does not age out old backups. Arq uses
   [time windows](https://www.arqbackup.com/documentation/arq7/English.lproj/createBackupPlan.html),
   so imported rules keep a different set.
-- In Deep Archive, neither retention nor budget removes a snapshot until 180
-  days after its backup finished. AWS
+- In the S3 Glacier storage classes, neither retention nor budget removes a
+  snapshot until its class's minimum has passed since its backup finished:
+  180 days in Deep Archive, 90 days in Instant and Flexible Retrieval. AWS
   [bills that minimum anyway](../research/0002-glacier-restic/README.md#what-each-storage-class-needs).
