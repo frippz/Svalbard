@@ -26,11 +26,13 @@ either.
 
 - Destinations: local filesystem, NAS (Synology in particular), Amazon S3,
   including the S3 Glacier storage classes with delayed retrieval; more
-  than one destination.
+  than one destination, where each backup plan has
+  [its own repository](adr/0003-backup-sets.md).
 - Incremental backups, deduplication, compression and client-side
   encryption.
 - Automatic scheduling, inclusion and exclusion rules, and retention
-  policies.
+  rules and a budget that
+  [remove old snapshots](adr/0004-automatic-removal.md).
 - Browsing historical snapshots and restoring individual files and
   directories.
 - Backup integrity verification.
@@ -58,9 +60,6 @@ These are hypotheses for research and domain modelling, not decisions:
   [ADR 0002](adr/0002-restic-engine.md) proposes: Rustic cuts resource
   forks and Kopia drops extended attributes
   ([fidelity spike](research/0003-filesystem-fidelity/README.md#results)).
-- Whether a backup plan (a selection of files and exclusion rules) is
-  separate from its destinations, each with its own schedule, retention and
-  storage settings.
 - Whether APFS snapshots are needed for consistent backups.
 - The simplest reliable architecture for unattended backups: `launchd`,
   `SMAppService`, a helper, or XPC.

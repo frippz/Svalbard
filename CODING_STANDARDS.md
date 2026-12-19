@@ -65,8 +65,10 @@ Besides code that does the wrong thing, review looks first for these:
 - Anything writes to, deletes from or locks a backup destination the user
   did not choose for that operation, or writes to a mount point whose
   volume is not mounted.
-- A destructive operation, such as prune or forget, runs without an
-  explicit user action or leaves no log entry.
+- A destructive operation, such as prune or forget, leaves no log entry, or
+  runs without an explicit user action. Removing snapshots under approved
+  retention rules and budget, and the prune that follows, needs no further
+  action.
 - A credential, encryption password or Keychain item reaches a log, an
   error message, an exported configuration or a command line visible to
   other processes.
