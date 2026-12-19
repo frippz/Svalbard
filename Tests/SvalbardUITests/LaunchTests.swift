@@ -35,4 +35,57 @@ final class LaunchTests: XCTestCase {
         app.buttons["openSettings"].click()
         XCTAssertTrue(header.waitForExistence(timeout: 10))
     }
+
+    @MainActor
+    func testMenuBarExtraOutlivesTheMainWindowAndReopensIt() {
+        let app = XCUIApplication()
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(window.waitForNonExistence(timeout: 5))
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        finder.activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+
+        let extra = app.statusItems["Svalbard"]
+        XCTAssertTrue(extra.waitForExistence(timeout: 5))
+        extra.click()
+        XCTAssertTrue(extra.menuItems["No backups set up"].waitForExistence(timeout: 5))
+        XCTAssertFalse(extra.menuItems["Back Up Now"].isEnabled)
+        XCTAssertFalse(extra.menuItems["NAS Isn't Mounted"].exists)
+        XCTAssertTrue(extra.menuItems["Settings…"].exists)
+        XCTAssertTrue(extra.menuItems["Quit Svalbard"].exists)
+
+        extra.menuItems["Pause Backups"].hover()
+        for choice in ["For 1 Hour", "Until Tomorrow", "Until I Resume"] {
+            XCTAssertTrue(extra.menuItems[choice].waitForExistence(timeout: 5), choice)
+            XCTAssertFalse(extra.menuItems[choice].isEnabled, choice)
+        }
+
+        extra.menuItems["Open Svalbard"].click()
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+
+        finder.activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        extra.click()
+        extra.menuItems["Settings…"].click()
+        XCTAssertTrue(app.staticTexts["Amazon S3 Access Key"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+    }
+
+    @MainActor
+    func testMenuBarExtraShowsEverySectionOfTheSampleStatus() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--sample-menu-bar-status"]
+        app.launch()
+        let extra = app.statusItems["Svalbard, needs attention"]
+        XCTAssertTrue(extra.waitForExistence(timeout: 10))
+        extra.click()
+        for title in ["Backing Up “Photos”…", "NAS Isn't Mounted", "Restoring Older Scans"] {
+            XCTAssertTrue(extra.menuItems[title].waitForExistence(timeout: 5), title)
+        }
+        XCTAssertFalse(extra.menuItems["Reconnect NAS"].isEnabled)
+    }
 }

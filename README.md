@@ -4,9 +4,10 @@ A native macOS backup application, planned as a simpler alternative to Arq
 Backup. It is not affiliated with Arq Backup or the Svalbard Global Seed
 Vault.
 
-**Status:** an app shell. It has a main window with empty views, and
-Settings can store an Amazon S3 access key in the Keychain. Nothing backs up
-yet, and nothing uses the key. Technical feasibility research is tracked in the
+**Status:** an app shell. It has a main window with empty views and a menu
+bar extra that says no backups are set up, and Settings can store an Amazon
+S3 access key in the Keychain. Nothing backs up yet, and nothing uses the
+key. Technical feasibility research is tracked in the
 [feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
 what Svalbard is meant to become is in the [product scope](docs/scope.md).
 
@@ -26,7 +27,7 @@ enforce it once per clone:
 git config core.hooksPath .githooks
 ```
 
-Run the gate, which builds the app and runs the
+Run the gate, which tests the Claude Code guard, builds the app and runs the
 unit tests, or only the Markdown checks when only Markdown changed:
 
 ```sh
@@ -39,6 +40,9 @@ The UI tests need macOS automation mode. Xcode asks to enable it the first
 time; from the command line it times out until it is enabled, which needs
 an administrator.
 
+To see the menu bar extra with every section filled in, start a debug build
+with the launch argument `--sample-menu-bar-status`.
+
 Builds are ad-hoc signed; for a stable signing
 identity, which Full Disk Access and Keychain grants need, create a
 gitignored `Local.xcconfig`, as [Config/Project.xcconfig](Config/Project.xcconfig)
@@ -50,6 +54,8 @@ says.
 - [WAY_OF_WORKING.md](WAY_OF_WORKING.md): how work moves from idea to merge.
 - [CODING_STANDARDS.md](CODING_STANDARDS.md): how code and docs are written.
 - [GLOSSARY.md](GLOSSARY.md): domain terms.
+- [docs/backup-runner.md](docs/backup-runner.md): the proposed design of how
+  Svalbard drives restic.
 - [docs/adr/](docs/adr/): architecture decisions.
 - [docs/research/](docs/research/README.md): research findings.
 - [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md): labels,
