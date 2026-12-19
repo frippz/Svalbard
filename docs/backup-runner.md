@@ -10,10 +10,9 @@ leaves which process runs backups, and how it is started, to
 [#5](https://github.com/frippz/Svalbard/issues/5).
 
 Backup plan, destination, backup set, repository, snapshot, retention rules and
-budget mean what [#9](https://github.com/frippz/Svalbard/issues/9) settled;
-[#26](https://github.com/frippz/Svalbard/issues/26) adds them to the
-[glossary](../GLOSSARY.md). A backup set is one plan at one destination and has
-its own repository.
+budget are in the [glossary](../GLOSSARY.md). A backup set is one plan at one
+destination and has
+[its own repository](adr/0003-backup-sets.md).
 
 Claims marked "seen in #8" were observed in the
 [live Glacier run](research/0008-glacier-live-run/README.md).
@@ -109,12 +108,12 @@ starts a repair itself.
 
 ### Removing old snapshots
 
-#9 settled that Svalbard removes snapshots after a backup, within the retention
-rules and budget the user approved. It depends on #26, which changes the
-[safety rule](../AGENTS.md#safety-rules) to allow that. The runner adds:
+Svalbard removes snapshots after a complete backup, within the retention rules
+and budget the user approved, as [ADR 0004](adr/0004-automatic-removal.md)
+decides. The runner adds:
 
-- It runs only after a backup whose snapshot passed steps 3 and 4. What
-  happens after an incomplete backup, or when the destination is full, is an
+- It runs only after a backup that exited 0 and whose snapshot passed steps 3
+  and 4. What happens when the destination is full is an
   [open question](#open-questions).
 - Each run lists the snapshots and picks what to remove by the rules approved
   at that moment. A saved list would be unsafe to repeat: the rules may have
@@ -238,8 +237,9 @@ even without pruning, because restic removes its own locks
 administrator credentials.
 
 **The encryption password** is its own Keychain item, shared by all
-repositories, as #9 settled. Without it every backup is unreadable, so Svalbard
-makes the user save a copy elsewhere before the first repository is created.
+repositories, as [ADR 0003](adr/0003-backup-sets.md) decides. Without it every
+backup is unreadable, so Svalbard makes the user save a copy elsewhere before
+the first repository is created.
 
 **Reaching restic.** Svalbard reads both secrets from the Keychain when a run
 starts and passes them in the environment of that process alone:
@@ -340,8 +340,8 @@ they need a test before Svalbard supports them.
 
 - **#5:** which process hosts the runner, and Full Disk Access and Keychain
   access from it.
-- **#9:** settled, except how to estimate the monthly S3 cost that a budget
-  limits, which is [#27](https://github.com/frippz/Svalbard/issues/27).
+- **[#27](https://github.com/frippz/Svalbard/issues/27):** how to estimate the
+  monthly S3 cost that a budget limits.
 - **#10:** accepting restic, and whether one early-deletion charge is
   acceptable. The 180-day rule keeps snapshots, but prune also deletes the
   packs an interrupted backup left behind, however young they are
@@ -351,11 +351,9 @@ they need a test before Svalbard supports them.
   restore, since neither takes an exclusive lock
   ([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/lock.go#L34-L44)),
   so the rule can be loosened for that pair if the wait proves a problem.
-- **Removal after a troubled backup:** #26 says when snapshots are removed, but
-  not what happens after a backup that could not read some files, when an older
-  snapshot may hold their last copy, or when the destination is too full for a
-  backup to finish, so that removal never frees space. This needs its own
-  ticket before removal is built.
+- **Removal when the destination is full:** removal runs only after a complete
+  backup, so a destination too full for a backup to finish never gets space
+  freed. This needs its own ticket before removal is built.
 - **A real network drop:** only forced unmounts were tested. A hung SMB share
   may stall restic instead of failing it.
 
@@ -370,8 +368,8 @@ After #10 accepts the engine:
 4. Confirm a backup, and clear stale locks.
 5. Mount guard for SMB shares, with a test of a real network drop.
 6. Scheduling, after #5.
-7. Removing old snapshots, after #26 and the open question above, and for
-   budgets after #27.
+7. Removing old snapshots, after the open question above, and for budgets
+   after #27.
 8. Archive restores: cost estimate, waiting and resuming, after #8.
 
 Ready before then: a research ticket on external disks and Finder-mounted
