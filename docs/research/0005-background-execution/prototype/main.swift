@@ -9,8 +9,8 @@ import UserNotifications
 
 let role = CommandLine.arguments.dropFirst().first ?? "app"
 let logPath = CommandLine.arguments.dropFirst(2).first ?? "/dev/stdout"
-let name = Bundle.main.bundleIdentifier ?? "none"
-let service = name  // the Keychain item's
+let name = Bundle.main.bundleIdentifier!  // run it from the app that run.py builds
+nonisolated(unsafe) let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: name, kSecAttrAccount: "test"]
 let agents = ["app", "tool"].map { SMAppService.agent(plistName: "\(name).\($0).plist") }
 
 func log(_ text: String) {
@@ -31,11 +31,12 @@ func responsibleProcess() -> String {
     let pid = unsafeBitCast(symbol, to: Call.self)(getpid())
     var path = [CChar](repeating: 0, count: 4096)
     proc_pidpath(pid, &path, 4096)
-    let name = URL(fileURLWithPath: String(cString: path)).lastPathComponent
-    return pid == getpid() ? "itself" : "\(name)\(pid == getppid() ? ", its parent" : "")"
+    let program = URL(fileURLWithPath: String(cString: path)).lastPathComponent
+    return pid == getpid() ? "itself" : "\(program)\(pid == getppid() ? ", its parent" : "")"
 }
 
-/// Opens the privacy database, which needs Full Disk Access; reads nothing.
+/// Opens the privacy database and reads nothing. That this needs Full Disk
+/// Access is unverified: it was only ever refused here.
 func fullDiskAccess() -> String {
     let fd = open("/Library/Application Support/com.apple.TCC/TCC.db", O_RDONLY)
     defer { if fd >= 0 { close(fd) } }
@@ -45,15 +46,13 @@ func fullDiskAccess() -> String {
 func keychain() -> String {
     SecKeychainSetUserInteractionAllowed(false)  // an error instead of a prompt
     var result: CFTypeRef?
-    let status = SecItemCopyMatching([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                                      kSecReturnData: true] as CFDictionary, &result)
+    let status = SecItemCopyMatching(item.merging([kSecReturnData: true]) { $1 } as CFDictionary, &result)
     guard status == errSecSuccess else { return "\(status) \(SecCopyErrorMessageString(status, nil) as String? ?? "")" }
     return (result as? Data) == Data("disposable".utf8) ? "read" : "wrong value"
 }
 
 /// Asks for quiet delivery, which shows no prompt, and posts.
 func notify() async -> String {
-    guard Bundle.main.bundleIdentifier != nil else { return "not tried: no bundle" }
     let center = UNUserNotificationCenter.current()
     do {
         let granted = try await center.requestAuthorization(options: [.alert, .provisional])
@@ -68,7 +67,7 @@ func notify() async -> String {
 }
 
 func report() async {
-    log("bundle \(Bundle.main.bundleIdentifier ?? "none"); parent \(getppid() == 1 ? "launchd" : "another process"); responsible \(responsibleProcess())")
+    log("bundle \(name); parent \(getppid() == 1 ? "launchd" : "another process"); responsible \(responsibleProcess())")
     log("Full Disk Access: \(fullDiskAccess()); Keychain: \(keychain())")
     log("notification: \(await notify())")
 }
@@ -94,14 +93,20 @@ func onSignals(_ action: @escaping @Sendable (Int32) -> Void) {
 
 final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
-        let twins = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
+        let twins = NSRunningApplication.runningApplications(withBundleIdentifier: name)
             .filter { $0.processIdentifier != getpid() }
-        guard twins.isEmpty else {
-            log("another instance is running, exiting")
-            return NSApp.terminate(nil)
-        }
-        startChild()
         Task {
+            // Only launchd passes arguments. Its instance replaces one the user
+            // opened, so the one that runs is the one launchd watches.
+            if CommandLine.arguments.count > 1, !twins.isEmpty {
+                let asked = twins.map { $0.terminate() }
+                log("another instance is running, asked it to quit: \(asked)")
+                for _ in 0..<50 where twins.contains(where: { kill($0.processIdentifier, 0) == 0 }) {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                log("the other instance is gone: \(!twins.contains { kill($0.processIdentifier, 0) == 0 })")
+            }
+            startChild()
             await report()
             log("ready")
             while !FileManager.default.fileExists(atPath: logPath + ".quit") { try? await Task.sleep(for: .milliseconds(200)) }
@@ -116,7 +121,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
 }
 
-func names(_ status: SMAppService.Status) -> String {
+func describe(_ status: SMAppService.Status) -> String {
     switch status {
     case .notRegistered: "not registered"
     case .enabled: "enabled"
@@ -128,16 +133,20 @@ func names(_ status: SMAppService.Status) -> String {
 
 switch role {
 case "register", "unregister":
+    var failed = false
     for agent in agents {
         do {
             if role == "register" { try agent.register() } else { try await agent.unregister() }
-            print("  \(role) ok, now \(names(agent.status))")
-        } catch { print("  \(role) failed: \(error.localizedDescription), now \(names(agent.status))") }
+            print("  \(role) ok, now \(describe(agent.status))")
+        } catch { failed = true; print("  \(role) failed: \(error.localizedDescription), now \(describe(agent.status))") }
     }
+    exit(failed ? 1 : 0)
 case "keychain-add":
-    print("  add: \(SecItemAdd([kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "test", kSecValueData: Data("disposable".utf8)] as CFDictionary, nil)); read back: \(keychain())")
+    print("  add: \(SecItemAdd(item.merging([kSecValueData: Data("disposable".utf8)]) { $1 } as CFDictionary, nil)); read back: \(keychain())")
 case "keychain-delete":
-    print("  delete: \(SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary))")
+    let status = SecItemDelete(item as CFDictionary)
+    print("  delete: \(status)")
+    exit(status == errSecSuccess || status == errSecItemNotFound ? 0 : 1)
 case "child":
     log("child started; responsible \(responsibleProcess()); Full Disk Access: \(fullDiskAccess())")
     onSignals { log("child got signal \($0)"); exit(130) }
