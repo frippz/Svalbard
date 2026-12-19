@@ -104,11 +104,16 @@ CASES = [
     (REFUSED, "# don't\ngit push --no-verify\n# isn't"),
     (REFUSED, "# say \"hi\ngit push --no-verify\n# bye\""),
     (ALLOWED, "# don't\ngit commit -m 'why -n is blocked'"),
+    (ALLOWED, "# check that 'git push --no-verify' is refused\ngit push"),
+    (ALLOWED, "git commit -m x # say \"use -n here\""),
 
     # A # that starts no comment.
     (REFUSED, "git commit -m $'Don\\'t crash\\n\\nFixes #31' && git push --no-verify"),
     (REFUSED, "git commit -m $'fix: don\\'t crash (#31)' -n"),
     (REFUSED, "line=${line%% #*}; git push --no-verify"),
+    (REFUSED, "line=${line%% #*}; git commit -m '' -n"),
+    (REFUSED, "line=${line%% #*}; git commit -m 'a; b' -n"),
+    (ALLOWED, "line=${line%% #*}; git commit -m 'why -n is blocked'"),
     (REFUSED, "git commit -m $(cat scope)#31 -n"),
     (REFUSED, "git commit -m fix\\ #31 -n"),
     (REFUSED, "git commit -m fix\\ #31 && echo $(git push --no-verify)"),

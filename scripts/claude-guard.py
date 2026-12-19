@@ -71,7 +71,7 @@ def simple_commands(text):
     commands = [[]]
     for match in TOKEN.finditer(text):
         redirection, separator = match.groups()
-        # The \; that ends a command of find -exec also starts a new one.
+        # \; separates too, so that each -exec of a find is checked by itself.
         if separator or match.group(0) == r"\;":
             commands.append([])
         elif not redirection:
@@ -82,8 +82,8 @@ def simple_commands(text):
 def split_substitutions(text, start=0, heredoc=False):
     """The text with its continued lines joined and each substitution replaced
     by $_, the scripts in those substitutions, and where it ends: at the ) that
-    closes it, when `start` is not 0. Text after a # stays as it is, without
-    its quotes.
+    closes it, when `start` is not 0. Text after a # stays, without
+    unpaired quotes, and its substitutions are not taken out.
 
     The body of an unquoted heredoc has substitutions, but no quotes or comments.
     """
@@ -112,8 +112,8 @@ def split_substitutions(text, start=0, heredoc=False):
         elif found[0] == "#":
             # Text that only looks like a comment, as in ${x%% #*}, may have
             # flags after it, so it stays; but the apostrophe in a real one
-            # would pair up with a quote on a later line.
-            found = re.sub("['\"]", "", found)
+            # would pair up with a quote on a later line, so unpaired quotes go.
+            found = re.sub(rf"""({QUOTES})|['"]""", lambda m: m[1] or "", found)
         elif found == '"':
             quoted = heredoc or not quoted
         elif found == "(" and not quoted:
@@ -180,7 +180,7 @@ COMMIT_LONG_VALUE_OPTIONS = {
 
 def program(word):
     """A command word with any subshell opener removed, and any substitution
-    opener, which is still there after a #."""
+    opener, since split_substitutions leaves those after a # in place."""
     return word.lstrip("($`{")
 
 
