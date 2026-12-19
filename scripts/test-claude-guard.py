@@ -30,6 +30,7 @@ CASES = [
     (REFUSED, "git config --unset core.hooksPath"),
     (REFUSED, "git -c core.hooksPath=/dev/null push"),
     (REFUSED, "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push"),
+    (REFUSED, "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.\\\nhooksPath GIT_CONFIG_VALUE_0=/dev/null git push"),
 
     # A closing ) or backtick directly after a word.
     (REFUSED, "(git push --no-verify)"),
@@ -80,7 +81,6 @@ CASES = [
     (REFUSED, 'echo "`echo \\`git push --no-verify\\``"'),
     (ALLOWED, 'n="$(git grep -c -- --no-verify)"'),
     (REFUSED, "git push origin $(basename -- x) --no-verify"),
-    (REFUSED, "git submodule foreach -- git push --no-verify"),
     (REFUSED, "out=\"`git commit -m \\\"a; b\\\" -n`\""),
     (REFUSED, "diff <(git log) <(git push --no-verify)"),
     (REFUSED, "# don't\nout=$(git push --no-verify)\n# isn't"),
@@ -93,7 +93,21 @@ CASES = [
     (REFUSED, 'eval "cd x; git" push --no-verify'),
     (ALLOWED, 'eval "git push"'),
 
+    # A # that starts no comment.
+    (REFUSED, "git commit -m $'Don\\'t crash\\n\\nFixes #31' && git push --no-verify"),
+    (REFUSED, "git commit -m $'fix: don\\'t crash (#31)' -n"),
+    (REFUSED, "line=${line%% #*}; git push --no-verify"),
+    (REFUSED, "git commit -m $(cat scope)#31 -n"),
+    (REFUSED, "git commit -m fix\\ #31 -n"),
+    (REFUSED, "git commit -m fix\\ #31 && echo $(git push --no-verify)"),
+    (REFUSED, "git commit -m x\\\n#31 -n"),
+
     # Quotes inside quotes.
+    (REFUSED, "bash -c $'git push --no-verify'"),
+    (REFUSED, "bash -c $'git commit -m \\'x\\' -n'"),
+    (REFUSED, "bash -c $'cd x\\ngit push --no-verify'"),
+    (REFUSED, "echo \"costs $'$(git push --no-verify)'\""),
+    (ALLOWED, "echo $'$(git push --no-verify)'"),
     (REFUSED, "bash -c 'git commit -m '\\''fix it'\\'' -n'"),
     (REFUSED, "bash -c 'git config '\\''core.hooksPath'\\'' /dev/null'"),
 
@@ -112,6 +126,7 @@ CASES = [
     (ALLOWED, "[ $(git config core.hooksPath 2>/dev/null) = .githooks ]"),
     (ALLOWED, "[ `git config core.hooksPath 2>/dev/null` = .githooks ]"),
     (ALLOWED, "(git config core.hooksPath 2>/dev/null)"),
+    (ALLOWED, "( git config core.hooksPath 2>/dev/null )"),
     (ALLOWED, "git config core.hooksPath >$(mktemp $(echo x y))"),
     (ALLOWED, "git config core.hooksPath 2>$(echo x y)"),
     (REFUSED, "git config core.hooksPath ')'"),

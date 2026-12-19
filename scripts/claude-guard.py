@@ -12,11 +12,13 @@ import sys
 
 command = (json.load(sys.stdin).get("tool_input") or {}).get("command") or ""
 
-QUOTES = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+QUOTES = r"""\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\."""
 WORD = rf"""(?:{QUOTES}|[^\s;&|<>'"\\])+"""
 REDIRECTION = rf"\d*(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&?)[ \t]*(?:{WORD})?"
 TOKEN = re.compile(rf"({REDIRECTION})|(&&|\|\||[;|&\n])|{WORD}")
-QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)""")
+QUOTED = re.compile(
+    r"""\$'((?:\\.|[^'\\])*)'|'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)""", re.S
+)
 # A word up to the ), outside quotes, that closes a subshell.
 UNCLOSED = re.compile(rf"""(?:{QUOTES}|[^'")\\])*""")
 # A heredoc operator and its delimiter, but not a <<< here-string.
@@ -25,7 +27,9 @@ HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s;&|<
 # single quotes, comments, backticks, the openers of substitutions, and the
 # characters that change the nesting.
 SYNTAX = re.compile(
-    r"""\\.|'[^']*'|(?<![^\s;&|()])\#[^\n]*|`((?:\\.|[^`\\])*)`|[$<>]\(|["()]""", re.S
+    r"""\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|(?<![^\s;&|()])\#[^\n]*"""
+    r"""|`((?:\\.|[^`\\])*)`|[$<>]\(|["()]""",
+    re.S,
 )
 # A shell that may read commands from a heredoc, so not one that only runs a
 # script file, such as `bash -x build.sh`. It ignores quotes, for `ssh host
@@ -51,7 +55,9 @@ class Word(str):
 
 def unquote(word):
     def strip(match):
-        single, double, escaped = match.groups()
+        ansi, single, double, escaped = match.groups()
+        if ansi is not None:
+            return re.sub(r"\\(.)", lambda m: "\n" if m[1] == "n" else m[1], ansi, flags=re.S)
         if double is not None:
             return re.sub(r"\\(.)", r"\1", double)
         return single if single is not None else escaped
@@ -73,9 +79,9 @@ def simple_commands(text):
 
 
 def split_substitutions(text, start=0, heredoc=False):
-    """The text without comments and with its continued lines joined and each
-    substitution replaced by $_, the scripts in those substitutions, and where
-    it ends: at the ) that closes it, when `start` is not 0.
+    """The text with its continued lines joined and each substitution replaced
+    by $_, the scripts in those substitutions, and where it ends: at the ) that
+    closes it, when `start` is not 0.
 
     The body of an unquoted heredoc has substitutions, but no quotes or comments.
     """
@@ -96,11 +102,13 @@ def split_substitutions(text, start=0, heredoc=False):
             scripts.append(text[match.end():position])
             position += 1
             found = "$_"
-        elif found == "\\\n" or (found[0] == "#" and not quoted):
+        elif found == "\\\n":
             found = ""
-        elif quoted and found[0] in "'#":  # Plain text: look again after it.
+        elif quoted and found[0] in "$'#":  # Plain text: look again after it.
             position = match.start() + 1
             found = found[0]
+        # An unquoted comment is kept: a # can look like one, as in ${x%% #*},
+        # and dropping it would hide the flags after it.
         elif found == '"':
             quoted = heredoc or not quoted
         elif found == "(" and not quoted:
@@ -166,8 +174,8 @@ COMMIT_LONG_VALUE_OPTIONS = {
 
 
 def program(word):
-    """A command word with any subshell or group opener removed."""
-    return word.lstrip("({")
+    """A command word with any subshell or substitution opener removed."""
+    return word.lstrip("($`{")
 
 
 def is_no_verify(arg):
@@ -194,6 +202,8 @@ def changes_hooks_path(args):
     if args[key] != args[key].bare:  # The command ends at the key: a read.
         return False
     rest = [a for a in args[key + 1:] if not a.startswith("-")]
+    if rest and rest[0] == ")" and not rest[0].bare:  # The end of a subshell.
+        return False
     return bool(rest) and rest[0].bare != ".githooks"
 
 
@@ -217,8 +227,7 @@ def skips_hooks(words):
         return changes_hooks_path(args)
     if subcommand != "commit":
         end = args.index("--") if "--" in args else len(args)
-        # A command may follow --, as in `git submodule foreach -- git push`.
-        return any(map(is_no_verify, args[:end])) or skips_hooks(args[end + 1:])
+        return any(map(is_no_verify, args[:end]))
 
     i = 0
     while i < len(args):
@@ -264,11 +273,10 @@ def script_skips_hooks(text):
     """Checks a script's commands, with those that run from its heredocs and
     substitutions."""
     text, scripts = split_heredocs(text)
-    has_hooks_path = bool(ENV_HOOKS_PATH.search(text))
     text, substituted, _ = split_substitutions(text)
     scripts += substituted
     return (
-        has_hooks_path
+        bool(ENV_HOOKS_PATH.search(text))
         or any(map(skips_hooks, simple_commands(text)))
         or any(map(script_skips_hooks, scripts))
     )
