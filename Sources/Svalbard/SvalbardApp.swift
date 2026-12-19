@@ -18,12 +18,20 @@ struct SvalbardApp: App {
         // One window: a backup app has one state to show, so a second window
         // would only repeat the first.
         Window("Svalbard", id: Self.mainWindowID) {
-            MainWindow()
+            MainWindow().onAppear(perform: NSApp.enterDock)
         }
         .defaultSize(width: 1000, height: 620)
+        .commands {
+            // Instead of Quit, so Cmd-Q never stops backups. Only the menu bar
+            // menu and requests from outside the app, such as logout, quit.
+            CommandGroup(replacing: .appTermination) {
+                Button("Close Windows") { NSApp.closeAppWindows() }
+                    .keyboardShortcut("q")
+            }
+        }
 
         Settings {
-            SettingsWindow()
+            SettingsWindow().onAppear(perform: NSApp.enterDock)
         }
 
         // Always inserted: without its menu bar extra, the app would keep
@@ -37,10 +45,56 @@ struct SvalbardApp: App {
 }
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowWillClose),
+            name: NSWindow.willCloseNotification, object: nil)
+    }
+
+    @objc private func windowWillClose(_ notification: Notification) {
+        // Later, since this is posted before the window closes
+        // (https://developer.apple.com/documentation/appkit/nswindow/willclosenotification).
+        Task { @MainActor in NSApp.leaveDockIfNoWindowIsOpen() }
+    }
+
     /// Closing the main window leaves the app running in the menu bar.
     /// Without this it quit, menu bar extra included (seen on macOS 27.3;
     /// unverified as a guarantee).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+}
+
+extension NSApplication {
+    /// The main and Settings windows, also when minimised. The menu bar extra
+    /// has a window of its own, without a title bar (seen on macOS 27.3;
+    /// unverified as a guarantee).
+    private var appWindows: [NSWindow] {
+        windows.filter {
+            $0.styleMask.contains(.titled) && !$0.isSheet && ($0.isVisible || $0.isMiniaturized)
+        }
+    }
+
+    fileprivate func closeAppWindows() {
+        appWindows.forEach { $0.close() }
+    }
+
+    /// For opening a window from the menu bar extra, when the app is usually in
+    /// the background and may have no Dock icon.
+    func comeToFront() {
+        enterDock()
+        activate()
+    }
+
+    /// Every window calls this when it opens, whatever opened it.
+    fileprivate func enterDock() {
+        setActivationPolicy(.regular)
+    }
+
+    /// Without a window, Svalbard shows only in the menu bar: an accessory app
+    /// has no Dock icon
+    /// (https://developer.apple.com/documentation/appkit/nsapplication/activationpolicy-swift.enum/accessory).
+    fileprivate func leaveDockIfNoWindowIsOpen() {
+        if appWindows.isEmpty { setActivationPolicy(.accessory) }
     }
 }

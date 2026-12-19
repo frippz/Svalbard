@@ -49,30 +49,35 @@ struct MenuBarMenu: View {
 
         Button("Open Svalbard", action: openSvalbard)
         Button("Settings…") {
-            NSApp.activate()
+            NSApp.comeToFront()
             openSettings()
         }
         .keyboardShortcut(",")
         Divider()
 
         Button("Quit Svalbard") { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
     }
 
-    /// Activates the app first, since it is usually in the background when
-    /// this menu is used. The UI tests check that it comes to the front.
+    /// The UI tests check that the app comes to the front.
     private func openSvalbard() {
-        NSApp.activate()
+        NSApp.comeToFront()
         openWindow(id: SvalbardApp.mainWindowID)
     }
 }
 
 struct MenuBarGlyph: View {
     let status: MenuBarStatus
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Image(nsImage: status.needsAttention ? .menuBarGlyphWithDot : NSImage(resource: .menuBarGlyph))
             .accessibilityLabel(status.accessibilityLabel)
+            // Launching always shows the main window. With macOS set to reopen
+            // windows, Svalbard launched without one after it had quit without
+            // one, whatever the scene's launch and restoration behaviour (seen
+            // on macOS 27.3; unverified as a guarantee). This is the one view
+            // that is there from launch.
+            .onAppear { openWindow(id: SvalbardApp.mainWindowID) }
     }
 }
 

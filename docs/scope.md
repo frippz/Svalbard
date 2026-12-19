@@ -61,8 +61,6 @@ These are hypotheses for research and domain modelling, not decisions:
   forks and Kopia drops extended attributes
   ([fidelity spike](research/0003-filesystem-fidelity/README.md#results)).
 - Whether APFS snapshots are needed for consistent backups.
-- The simplest reliable architecture for unattended backups: `launchd`,
-  `SMAppService`, a helper, or XPC.
 
 The [feasibility research](https://github.com/frippz/Svalbard/milestone/1)
 investigates them.
