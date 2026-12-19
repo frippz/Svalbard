@@ -90,9 +90,14 @@ def launchctl_state(name):
     return "; ".join(x.strip() for x in out.splitlines() if x.strip().startswith(keep)).replace(work, "$WORK") or "not loaded"
 
 
-def ask(step):
-    """Asks the running app for a step."""
-    open(f"{log}.{step}", "w").close()
+def ask(step, text, seconds):
+    """Asks the running app for a step and waits for the text it logs."""
+    request = f"{log}.{step}"
+    open(request, "w").close()
+    wait(text, seconds)
+    if os.path.exists(request):  # or a later instance would act on it
+        os.remove(request)
+        print(f"  (no running app read the request {step!r})", flush=True)
 
 
 def sign(*paths):
@@ -154,6 +159,8 @@ def cleanup():
         except (OSError, subprocess.SubprocessError) as e:
             failed.append(f"{name}: {e}")
 
+    if not os.path.exists(app) and os.path.exists(f"{work}/old.app"):  # stopped halfway an update
+        os.rename(f"{work}/old.app", app)
     if os.path.exists(f"{app}/Contents/_CodeSignature"):
         step("unregister", program, "unregister")
         step("Keychain item", program, "keychain-delete")
@@ -174,6 +181,40 @@ def cleanup():
     return failed
 
 
+def normal_steps(started):
+    print("== Open the app while launchd's instance runs")
+    run("open", app)
+    wait("opened again", 5)
+    print("== Scheduled tool")
+    wait("exiting with its child")
+    wait(None, 3)
+    print("  launchd: " + launchctl_state("tool"))
+    if started:
+        print("== The app crashes while its child runs")
+        child = next(x for x in lines() if x.startswith("[child ") and "Probe, its parent" in x)
+        os.kill(pid(started), signal.SIGKILL)
+        wait("] ready")
+        print(f"  child outlived the app: {any(f'{pid(child)}] child outlived' in x for x in lines())}")
+        print("== The leftover child is interrupted")
+        os.kill(pid(child), signal.SIGINT)
+        wait("child got signal", 5)
+        print("== The app is quit")
+        ask("quit", "quitting", 25)
+        wait(None, 12)
+        print("  launchd: " + launchctl_state("app"))
+        print("== The app is opened by hand, and crashes")
+        os.kill(open_by_hand(), signal.SIGKILL)
+        wait("[app", 15)  # launchd waits up to 10 s before it starts a job again
+        print("  launchd: " + launchctl_state("app"))
+        print("== The app is opened by hand, then registered")
+        probe("unregister")
+        open_by_hand()
+        probe("register")
+        wait("other instance is gone", 10)
+        wait("] ready", 10)
+        print("  launchd: " + launchctl_state("app"))
+
+
 def update(started):
     print("== The app is replaced by version 2, then crashes")
     install_version_2()
@@ -181,17 +222,16 @@ def update(started):
     wait("] ready")
     print("  launchd: " + launchctl_state("app"))
     print("== The app registers itself again")
-    ask("reregister-itself")
-    wait("registered again", 8)
+    ask("reregister-itself", "registered again", 8)
     print("  launchd: " + launchctl_state("app"))
     print("== A process outside the app registers it")
     probe("register")
     wait("] ready")
     print("  launchd: " + launchctl_state("app"))
     print("== The app has its child register it again")
-    ask("reregister-child")
-    wait("registered again", 8)
+    ask("reregister-child", "registered again", 8)
     wait("] ready")
+    wait(None, 3)
     print("  launchd: " + launchctl_state("app"))
 
 
@@ -209,39 +249,9 @@ def main():
         started = wait("] ready")
         print("  launchd: " + launchctl_state("app"))
         if sys.argv[3:] == ["update"]:
-            return update(started)
-        print("== Open the app while launchd's instance runs")
-        run("open", app)
-        wait("opened again", 5)
-        print("== Scheduled tool")
-        wait("exiting with its child")
-        wait(None, 3)
-        print("  launchd: " + launchctl_state("tool"))
-        if started:
-            print("== The app crashes while its child runs")
-            child = next(x for x in lines() if x.startswith("[child ") and "Probe, its parent" in x)
-            os.kill(pid(started), signal.SIGKILL)
-            wait("] ready")
-            print(f"  child outlived the app: {any(f'{pid(child)}] child outlived' in x for x in lines())}")
-            print("== The leftover child is interrupted")
-            os.kill(pid(child), signal.SIGINT)
-            wait("child got signal", 5)
-            print("== The app is quit")
-            ask("quit")
-            wait("quitting")
-            wait(None, 12)
-            print("  launchd: " + launchctl_state("app"))
-            print("== The app is opened by hand, and crashes")
-            os.kill(open_by_hand(), signal.SIGKILL)
-            wait("[app", 15)  # launchd waits up to 10 s before it starts a job again
-            print("  launchd: " + launchctl_state("app"))
-            print("== The app is opened by hand, then registered")
-            probe("unregister")
-            open_by_hand()
-            probe("register")
-            wait("other instance is gone", 10)
-            wait("] ready", 10)
-            print("  launchd: " + launchctl_state("app"))
+            update(started)
+        else:
+            normal_steps(started)
     finally:
         failed = cleanup()
         print("cleanup: " + ("; ".join(failed) if failed else "done"), file=sys.stderr)

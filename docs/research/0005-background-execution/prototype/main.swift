@@ -162,6 +162,7 @@ case "register", "unregister":
     exit(failed ? 1 : 0)
 case "reregister":
     await reregister()
+    log("notification: \(await notify())")
 case "keychain-add":
     print("  add: \(SecItemAdd(keychainItem.merging([kSecValueData: Data("disposable".utf8)]) { $1 } as CFDictionary, nil)); read back: \(keychain())")
 case "keychain-delete":

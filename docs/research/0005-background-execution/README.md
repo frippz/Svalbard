@@ -210,7 +210,10 @@ again "or it may not launch", and should unregister it first (`SMAppService.h`).
   off. **Verified**.
 - **A child of the app can do it.** It unregistered the agent, which killed the
   app, then registered it, and `launchd` started the app again. **Verified**,
-  with a certificate. The app must stop a running restic first, because restic
+  with a certificate. The child could also post a notification afterwards, under
+  the app's name and permission (**Verified**, with a certificate), so it should
+  be able to show a failure too; no failure was provoked (**Unverified**). The
+  app must stop a running restic first, because restic
   outlives the kill.
 - **Without registering again**, version 2 signed with the same certificate
   started after a crash. **Verified**, once, so it does not outweigh the header.
@@ -300,8 +303,8 @@ again "or it may not launch", and should unregister it first (`SMAppService.h`).
   restic first.
 - When `launchd` starts a second instance, that one takes over from the first.
 - After each update, when no backup runs, the app starts a child that
-  unregisters the agent and registers it again. The child must log and show a
-  failure itself, as the app is gone by then. The app never unregisters its own
+  unregisters the agent and registers it again. The child must log a failure
+  and show it in a notification itself, as the app is gone by then. The app never unregisters its own
   agent directly, except to turn automatic backups off: that kills it too,
   so it must stop restic first and be opened again by hand or by a child.
 - Being registered does not prove that the agent starts, so the app also shows
