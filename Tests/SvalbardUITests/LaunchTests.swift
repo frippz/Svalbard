@@ -68,6 +68,24 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(waitForActivationPolicy(.regular))
     }
 
+    /// As from Finder or Spotlight, where macOS passes the open on to the
+    /// running instance.
+    @MainActor
+    func testOpeningTheWindowlessAppAgainShowsTheMainWindow() async throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--launch-agent"]
+        app.launch()
+        XCTAssertTrue(app.statusItems["Svalbard"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.windows.firstMatch.exists)
+
+        let running = try XCTUnwrap(NSRunningApplication.runningApplications(
+            withBundleIdentifier: "se.frodlund.Svalbard").first)
+        try await NSWorkspace.shared.openApplication(
+            at: XCTUnwrap(running.bundleURL), configuration: .init())
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForActivationPolicy(.regular))
+    }
+
     @MainActor
     func testMenuBarExtraOutlivesTheMainWindowAndReopensIt() {
         let app = XCUIApplication()

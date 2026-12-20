@@ -80,6 +80,7 @@ struct MenuBarGlyph: View {
             // behaviour (seen on macOS 27.3; unverified as a guarantee). This
             // is the one view that is there from launch.
             .task {
+                AppDelegate.openMainWindow = { openWindow(id: SvalbardApp.mainWindowID) }
                 switch await Launch.start() {
                 case .mainWindow:
                     openWindow(id: SvalbardApp.mainWindowID)
