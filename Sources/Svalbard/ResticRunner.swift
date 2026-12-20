@@ -29,9 +29,10 @@ extension ResticRepository: CustomStringConvertible, CustomDebugStringConvertibl
 enum ResticOutcome: Equatable, Sendable {
     /// Exit 0. After a backup, the snapshot must still be confirmed.
     case finished
-    /// A backup that left something out: what is in `ResticResult.errors`, and
-    /// sources that do not exist, which restic names only in plain text, so in
-    /// `ResticResult.errorText` (seen with 0.20.0).
+    /// A backup that left something out. Show both `ResticResult.errors` and
+    /// `ResticResult.errorText`: a whole source that is missing or cannot be
+    /// reached is named only in the text (seen with restic 0.20.0; unverified
+    /// as a guarantee).
     case someFilesUnreadable
     /// A `forget` that kept snapshots it should have removed.
     case someSnapshotsNotRemoved
@@ -68,7 +69,8 @@ struct ResticResult: Equatable, Sendable {
     var outcome: ResticOutcome
     /// The last one a backup printed.
     var summary: BackupSummary?
-    /// What a backup could not read, each item once.
+    /// What a backup could not read, except whole sources: see
+    /// `ResticOutcome.someFilesUnreadable`. Without repeats.
     var errors: [BackupError] = []
     /// Everything else restic wrote to stderr, for an error report.
     var errorText = ""
@@ -134,14 +136,14 @@ struct ResticRunner: Sendable {
         }
         let readingErrors = Task {
             var errors: [BackupError] = [], text: [String] = []
-            // restic 0.20.0 names an unreadable folder twice: when it counts
-            // the files and when it backs them up.
-            var items: Set<String> = []
+            // restic can report the same error twice, such as for an unreadable
+            // folder (seen with 0.20.0; unverified as a guarantee).
+            var seen: Set<BackupError> = []
             for await line in err.lines {
                 let message = ResticMessage(line: line, from: command)
                 switch message {
                 case .error(let error):
-                    if error.item.isEmpty || items.insert(error.item).inserted { errors.append(error) }
+                    if seen.insert(error).inserted { errors.append(error) }
                 case .exitError(_, let reason): text.append(reason)
                 default: text.append(String(decoding: line, as: UTF8.self))
                 }
@@ -213,13 +215,24 @@ struct ResticRunner: Sendable {
             let outcome = String(describing: result.outcome)
             Self.logger.error("restic \(name, privacy: .public) ended with \(outcome, privacy: .public)")
         }
-        // Whatever the outcome, and line by line: a long message loses its end,
-        // where restic gives the reason it stopped (seen on macOS 27.3).
-        for line in result.errorText.split(separator: "\n") {
-            Self.logger.error("restic \(name, privacy: .public): \(line, privacy: .private)")
-        }
+        // Whatever the outcome.
+        logErrors(result.errorText, of: name)
         for error in result.errors {
-            Self.logger.error("restic \(name, privacy: .public) could not read \(error.item, privacy: .private): \(error.message, privacy: .private)")
+            logErrors("\(error.item): \(error.message)", of: name)
+        }
+    }
+
+    /// In short pieces, because the log cuts off a message at about 1,000 bytes
+    /// and the reason often comes last (seen on macOS 27.3; unverified as a
+    /// guarantee).
+    private func logErrors(_ text: String, of name: String) {
+        for line in text.split(separator: "\n") {
+            var rest = Data(line.utf8)[...]
+            while !rest.isEmpty {
+                let piece = String(decoding: rest.prefix(800), as: UTF8.self)
+                Self.logger.error("restic \(name, privacy: .public): \(piece, privacy: .private)")
+                rest = rest.dropFirst(800)
+            }
         }
     }
 

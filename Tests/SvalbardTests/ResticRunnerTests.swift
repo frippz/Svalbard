@@ -17,8 +17,11 @@ private final class Messages: Sendable {
 private func withFolder(_ body: (URL) async throws -> Void) async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    try await body(folder)
+    do { try await body(folder) } catch {
+        try? FileManager.default.removeItem(at: folder)
+        throw error
+    }
+    try FileManager.default.removeItem(at: folder)
 }
 
 /// A shell script in restic's place.
@@ -89,6 +92,9 @@ struct ResticRunnerStubTests {
             echo '{"message_type":"summary","snapshot_id":"abc","brand_new":1}'
             echo 'plain text' >&2
             echo '{"message_type":"brand_new"}' >&2
+            echo '{"message_type":"error","error":{"message":"one"},"item":"/a"}' >&2
+            echo '{"message_type":"error","error":{"message":"two"},"item":"/a"}' >&2
+            echo '{"message_type":"error","error":{"message":"one"},"item":"/a"}' >&2
             printf '{"message_type":"exit_error","code":1,"message":"no newline after this"}' >&2
             """#
         try await withStub(script) { runner, _ in
@@ -97,7 +103,8 @@ struct ResticRunnerStubTests {
             #expect(result.outcome == .finished)
             #expect(result.summary == BackupSummary(snapshotId: "abc"))
             #expect(result.errorText == "plain text\n{\"message_type\":\"brand_new\"}\nno newline after this")
-            #expect(messages.list.count == 2)
+            #expect(result.errors == [BackupError(item: "/a", message: "one"), BackupError(item: "/a", message: "two")])
+            #expect(messages.list.count == 5)
             #expect(messages.list.contains(.exitError(code: 1, message: "no newline after this")))
         }
     }
@@ -232,6 +239,8 @@ struct BundledResticTests {
         try await withRepository { repository, files in
             let closed = files.appending(path: "closed")
             try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
+            // Or the test's folder could not be removed.
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path) }
             let result = await runner.run(backup(files), in: repository)
             #expect(result.outcome == .someFilesUnreadable)
             #expect(result.errors.map(\.item) == [closed.path])
