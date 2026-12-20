@@ -14,7 +14,8 @@ either.
 - Reliability, simplicity, data integrity, recoverability and low
   maintenance, ahead of features, performance and convenience.
 - Native macOS, Swift and SwiftUI, following platform conventions.
-- An established, proven backup engine, not one of our own.
+- An established, proven backup engine, not one of our own:
+  [restic](adr/0002-restic-engine.md).
 - No vendor lock-in: backups are recoverable without Svalbard.
 - Minimal third-party dependencies.
 - Security, credentials and destructive operations are first-class
@@ -56,10 +57,6 @@ either.
 
 These are hypotheses for research and domain modelling, not decisions:
 
-- Which backup engine: Rustic, Restic or Kopia. Restic leads, as
-  [ADR 0002](adr/0002-restic-engine.md) proposes: Rustic cuts resource
-  forks and Kopia drops extended attributes
-  ([fidelity spike](research/0003-filesystem-fidelity/README.md#results)).
 - Whether APFS snapshots are needed for consistent backups.
 
 The [feasibility research](https://github.com/frippz/Svalbard/milestone/1)

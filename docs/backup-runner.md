@@ -3,9 +3,8 @@
 How Svalbard drives restic: when it starts a run, what it passes, how it
 survives sleep and long waits, and when it calls a run a success.
 
-**Proposed design; nothing here is built.** It assumes restic 0.20.0, as the
-proposed [ADR 0002](adr/0002-restic-engine.md) does, and is revised if
-[#10](https://github.com/frippz/Svalbard/issues/10) decides otherwise.
+**Proposed design; nothing here is built.** It assumes restic 0.20.0, the
+engine [ADR 0002](adr/0002-restic-engine.md) chose.
 The runner lives in the app itself, which `launchd` starts, as
 [ADR 0005](adr/0005-launch-agent.md) decides.
 
@@ -134,6 +133,9 @@ decides. The runner adds:
 - On an archive class it passes `--repack-cacheable-only`, so prune never reads
   an archived pack
   ([prune](research/0002-glacier-restic/README.md#restics-cold-storage-support)).
+  It still deletes the packs an interrupted backup left behind, however young
+  they are (same source); [ADR 0002](adr/0002-restic-engine.md) accepts the
+  early deletion charge for them in Deep Archive.
 
 ## Sleep, wake and quit
 
@@ -163,7 +165,10 @@ A restore from Flexible Retrieval or Deep Archive first asks S3 to bring the
 packs back, which takes up to 12 hours from Deep Archive at the Standard tier
 and 48 at Bulk ([storage
 classes](research/0002-glacier-restic/README.md#what-each-storage-class-needs)).
-Offering these classes at all waits for #8 and #10.
+[ADR 0002](adr/0002-restic-engine.md) allows Deep Archive destinations. Svalbard
+does not offer Flexible Retrieval until a restore from it is tested, and a
+restore from Deep Archive is tested again before Svalbard bundles a newer
+restic, because the feature it needs is Alpha.
 
 **Before it starts,** the user sees the size, the longest wait, the estimated
 retrieval and download cost, and chooses the tier. Nothing is requested before
@@ -349,10 +354,6 @@ they need a test before Svalbard supports them.
 
 - **[#27](https://github.com/frippz/Svalbard/issues/27):** how to estimate the
   monthly S3 cost that a budget limits.
-- **#10:** accepting restic, and whether one early-deletion charge is
-  acceptable. The 180-day rule keeps snapshots, but prune also deletes the
-  packs an interrupted backup left behind, however young they are
-  ([prune](research/0002-glacier-restic/README.md#restics-cold-storage-support)).
 - **Backups during an archive restore:** one process per repository holds that
   backup set's backups back for up to 48 hours. restic allows a backup beside a
   restore, since neither takes an exclusive lock
@@ -363,21 +364,3 @@ they need a test before Svalbard supports them.
   freed. This needs its own ticket before removal is built.
 - **A real network drop:** only forced unmounts were tested. A hung SMB share
   may stall restic instead of failing it.
-
-## Tickets to cut
-
-After #10 accepts the engine:
-
-1. Run restic: build the environment, parse its JSON, map exit codes, cancel.
-2. Operations: save, resume after a relaunch, retry.
-3. Create a backup set's repository, with the encryption password and its saved
-   copy.
-4. Confirm a backup, and clear stale locks.
-5. Mount guard for SMB shares, with a test of a real network drop.
-6. Scheduling, with the launch agent in #38.
-7. Removing old snapshots, after the open question above, and for budgets
-   after #27.
-8. Archive restores: cost estimate, waiting and resuming, after #8.
-
-Ready before then: a research ticket on external disks and Finder-mounted
-shares.
