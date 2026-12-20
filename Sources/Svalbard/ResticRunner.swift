@@ -222,18 +222,30 @@ struct ResticRunner: Sendable {
         }
     }
 
-    /// In short pieces, because the log cuts off a message at about 1,000 bytes
-    /// and the reason often comes last (seen on macOS 27.3; unverified as a
-    /// guarantee).
     private func logErrors(_ text: String, of name: String) {
-        for line in text.split(separator: "\n") {
-            var rest = Data(line.utf8)[...]
-            while !rest.isEmpty {
-                let piece = String(decoding: rest.prefix(800), as: UTF8.self)
-                Self.logger.error("restic \(name, privacy: .public): \(piece, privacy: .private)")
-                rest = rest.dropFirst(800)
-            }
+        for piece in Self.logPieces(of: text) {
+            Self.logger.error("restic \(name, privacy: .public): \(piece, privacy: .private)")
         }
+    }
+
+    /// The text's lines, cut into pieces of at most 800 bytes between
+    /// characters, because the log cuts off a message at about 1,000 bytes and
+    /// restic often gives the reason last (seen on macOS 27.3; unverified as a
+    /// guarantee).
+    static func logPieces(of text: String) -> [String] {
+        var pieces: [String] = []
+        for line in text.split(separator: "\n") {
+            var piece = ""
+            for character in line {
+                if piece.utf8.count + character.utf8.count > 800 {
+                    pieces.append(piece)
+                    piece = ""
+                }
+                piece.append(character)
+            }
+            pieces.append(piece)
+        }
+        return pieces
     }
 
     private static let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "restic")

@@ -168,6 +168,12 @@ struct ResticRunnerStubTests {
         }
     }
 
+    @Test func longLogTextIsCutBetweenCharacters() {
+        let line = String(repeating: "a", count: 799) + "å slut"
+        let pieces = ResticRunner.logPieces(of: "first\n" + line)
+        #expect(pieces == ["first", String(repeating: "a", count: 799), "å slut"])
+    }
+
     @Test func aPrintedRepositoryHidesItsPassword() {
         var dumped = ""
         dump(repository, to: &dumped)
