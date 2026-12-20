@@ -21,6 +21,13 @@ struct SvalbardApp: App {
             MainWindow().onAppear(perform: NSApp.enterDock)
         }
         .defaultSize(width: 1000, height: 620)
+        // MenuBarGlyph opens it instead, unless launchd started the app.
+        // Never restored: launchd's instance otherwise reopened the window
+        // that the instance it replaced, or a crash, had left open. Disabling
+        // it only in launchd's instance was not enough (seen on macOS 27.3;
+        // unverified as a guarantee).
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .commands {
             // Instead of Quit, so Cmd-Q never stops backups. Only the menu bar
             // menu and requests from outside the app, such as logout, quit.
@@ -44,7 +51,26 @@ struct SvalbardApp: App {
     }
 }
 
-private final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before the app shows in the Dock; a window brings it there.
+        if Launch.isByLaunchd { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// Set by MenuBarGlyph, since only a view can open a window.
+    @MainActor static var openMainWindow: () -> Void = {}
+
+    /// The user opens Svalbard while it runs without a window, as after a
+    /// login. Left to SwiftUI, no window came, since the main window's launch
+    /// is suppressed
+    /// (https://developer.apple.com/documentation/swiftui/scene/defaultlaunchbehavior(_:)).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard sender.appWindows.isEmpty else { return true }
+        sender.comeToFront()
+        Self.openMainWindow()
+        return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowWillClose),
@@ -69,7 +95,7 @@ extension NSApplication {
     /// The main and Settings windows, also when minimised. The menu bar extra
     /// has a window of its own, without a title bar (seen on macOS 27.3;
     /// unverified as a guarantee).
-    private var appWindows: [NSWindow] {
+    fileprivate var appWindows: [NSWindow] {
         windows.filter {
             $0.styleMask.contains(.titled) && !$0.isSheet && ($0.isVisible || $0.isMiniaturized)
         }

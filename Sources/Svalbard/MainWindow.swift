@@ -2,6 +2,8 @@ import SwiftUI
 
 struct MainWindow: View {
     @State private var selection: SidebarItem? = .backupPlans
+    @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.general
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         NavigationSplitView {
@@ -19,8 +21,11 @@ struct MainWindow: View {
                 Text(item.emptyDescription)
             } actions: {
                 if item == .destinations {
-                    SettingsLink { Text("Open Settings…") }
-                        .accessibilityIdentifier("openSettings")
+                    Button("Open Settings…") {
+                        settingsTab = .destinations
+                        openSettings()
+                    }
+                    .accessibilityIdentifier("openSettings")
                 }
             }
             .navigationTitle(item.title)

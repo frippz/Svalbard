@@ -23,6 +23,19 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		8E4B2D6F1A3C5E7092B4D6F8 /* Launch Agents */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LaunchAgents;
+			dstSubfolderSpec = 1;
+			files = (
+			);
+			name = "Launch Agents";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		361CB43A5CDDA873B8213A9B /* SvalbardTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SvalbardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7EFF5B9D8CCB255658DC9D7A /* Svalbard.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Svalbard.xcconfig; sourceTree = "<group>"; };
@@ -32,9 +45,33 @@
 		E1C8119BAF7116522A749D96 /* SvalbardTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = SvalbardTests.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		C3F7A1D5E9B2486071D4F8A6 /* Exceptions for "Sources/Svalbard" folder in "Svalbard" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				LaunchAgents/se.frodlund.Svalbard.plist,
+			);
+			target = 3EC92F96D3C6DE3031A4FC17 /* Svalbard */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet section */
+		5A1C0E7B9D2F4A6381B7C3D5 /* Exceptions for "Sources/Svalbard" folder in "Launch Agents" phase from "Svalbard" target */ = {
+			isa = PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet;
+			buildPhase = 8E4B2D6F1A3C5E7092B4D6F8 /* Launch Agents */;
+			membershipExceptions = (
+				LaunchAgents/se.frodlund.Svalbard.plist,
+			);
+		};
+/* End PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A367F262F38B5FBB9B262ABC /* Sources/Svalbard */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				C3F7A1D5E9B2486071D4F8A6 /* Exceptions for "Sources/Svalbard" folder in "Svalbard" target */,
+				5A1C0E7B9D2F4A6381B7C3D5 /* Exceptions for "Sources/Svalbard" folder in "Launch Agents" phase from "Svalbard" target */,
+			);
 			explicitFileTypes = {
 			};
 			explicitFolders = (
@@ -147,6 +184,7 @@
 			buildPhases = (
 				059F429C5BD927D8C664D856 /* Sources */,
 				DDE5F3336422C36F4EEE5CD4 /* Resources */,
+				8E4B2D6F1A3C5E7092B4D6F8 /* Launch Agents */,
 			);
 			buildRules = (
 			);

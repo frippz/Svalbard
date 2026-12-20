@@ -5,9 +5,9 @@ Backup. It is not affiliated with Arq Backup or the Svalbard Global Seed
 Vault.
 
 **Status:** an app shell. It has a main window with empty views and a menu
-bar extra that says no backups are set up, and Settings can store an Amazon
-S3 access key in the Keychain. Nothing backs up yet, and nothing uses the
-key. Technical feasibility research is tracked in the
+bar extra that says no backups are set up. Settings can store an Amazon S3
+access key in the Keychain and make Svalbard start at login. Nothing backs up
+yet, and nothing uses the key. Technical feasibility research is tracked in the
 [feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
 what Svalbard is meant to become is in the [product scope](docs/scope.md).
 
@@ -44,8 +44,8 @@ To see the menu bar extra with every section filled in, start a debug build
 with the launch argument `--sample-menu-bar-status`.
 
 Builds are ad-hoc signed; for a stable signing
-identity, which Full Disk Access and Keychain grants need, create a
-gitignored `Local.xcconfig`, as [Config/Project.xcconfig](Config/Project.xcconfig)
+identity, which Full Disk Access, Keychain grants and starting at login need,
+create a gitignored `Local.xcconfig`, as [Config/Project.xcconfig](Config/Project.xcconfig)
 says.
 
 ## Documentation
