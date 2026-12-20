@@ -90,6 +90,11 @@ repository that has gone missing is an error, never a reason to create one.
 | 130 | cancelled | failed, retried |
 | other | failed | failed, retried |
 
+Full Disk Access granted to Svalbard also covers restic. Without it, or when the
+user limited it to some folders, restic exits 3 and names the files it was
+refused
+([access check](research/0044-full-disk-access/README.md#what-the-app-and-restic-could-read)).
+
 When the user cancelled the operation, it ends as cancelled whatever the exit
 code, and is not retried.
 
@@ -342,8 +347,6 @@ they need a test before Svalbard supports them.
 
 ## Open questions
 
-- **[#44](https://github.com/frippz/Svalbard/issues/44):** whether Full Disk
-  Access granted to Svalbard also covers restic.
 - **[#27](https://github.com/frippz/Svalbard/issues/27):** how to estimate the
   monthly S3 cost that a budget limits.
 - **#10:** accepting restic, and whether one early-deletion charge is
