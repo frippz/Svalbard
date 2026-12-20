@@ -68,16 +68,30 @@ struct MenuBarMenu: View {
 struct MenuBarGlyph: View {
     let status: MenuBarStatus
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.general
 
     var body: some View {
         Image(nsImage: status.needsAttention ? .menuBarGlyphWithDot : NSImage(resource: .menuBarGlyph))
             .accessibilityLabel(status.accessibilityLabel)
-            // Launching always shows the main window. With macOS set to reopen
-            // windows, Svalbard launched without one after it had quit without
-            // one, whatever the scene's launch and restoration behaviour (seen
-            // on macOS 27.3; unverified as a guarantee). This is the one view
-            // that is there from launch.
-            .onAppear { openWindow(id: SvalbardApp.mainWindowID) }
+            // Every launch by the user shows the main window. With macOS set to
+            // reopen windows, Svalbard launched without one after it had quit
+            // without one, whatever the scene's launch and restoration
+            // behaviour (seen on macOS 27.3; unverified as a guarantee). This
+            // is the one view that is there from launch.
+            .task {
+                switch await Launch.start() {
+                case .mainWindow:
+                    openWindow(id: SvalbardApp.mainWindowID)
+                case .settings:
+                    // To where the user changed "Start at login".
+                    settingsTab = .general
+                    NSApp.comeToFront()
+                    openSettings()
+                case .nothing:
+                    break
+                }
+            }
     }
 }
 

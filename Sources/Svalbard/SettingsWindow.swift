@@ -1,9 +1,21 @@
 import SwiftUI
 
+/// Stored, so a view that opens Settings can choose the tab first.
+enum SettingsTab: String {
+    static let key = "settingsTab"
+
+    case general, destinations
+}
+
 struct SettingsWindow: View {
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.general
+
     var body: some View {
-        TabView {
-            Tab("Destinations", systemImage: "externaldrive") {
+        TabView(selection: $tab) {
+            Tab("General", systemImage: "gearshape", value: .general) {
+                GeneralSettingsView()
+            }
+            Tab("Destinations", systemImage: "externaldrive", value: .destinations) {
                 S3AccessKeyView()
             }
         }

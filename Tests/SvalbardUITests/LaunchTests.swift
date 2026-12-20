@@ -27,13 +27,45 @@ final class LaunchTests: XCTestCase {
         let header = app.staticTexts["Amazon S3 Access Key"]
 
         app.typeKey(",", modifierFlags: .command)
+        app.buttons["Destinations"].firstMatch.click()
         XCTAssertTrue(header.waitForExistence(timeout: 10))
-        app.typeKey("w", modifierFlags: .command)
+        app.buttons["General"].firstMatch.click()
         XCTAssertTrue(header.waitForNonExistence(timeout: 5))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["General"].waitForNonExistence(timeout: 5))
 
+        // It leads to its own tab, whichever was open last.
         app.descendants(matching: .any)["sidebar.destinations"].firstMatch.click()
         app.buttons["openSettings"].click()
         XCTAssertTrue(header.waitForExistence(timeout: 10))
+    }
+
+    /// Reads the switch and never clicks it: registering an ad-hoc signed build
+    /// would keep macOS from registering any other, see SystemLaunchAgent.
+    @MainActor
+    func testGeneralSettingsHasTheStartAtLoginSwitch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--open-settings"]
+        app.launch()
+        app.buttons["General"].firstMatch.click()
+        XCTAssertTrue(app.switches["startAtLogin"].waitForExistence(timeout: 10))
+    }
+
+    /// As launchd starts it at login and after a crash.
+    @MainActor
+    func testStartedByLaunchdShowsOnlyTheMenuBarExtra() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--launch-agent"]
+        app.launch()
+        let extra = app.statusItems["Svalbard"]
+        XCTAssertTrue(extra.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.windows.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForActivationPolicy(.accessory))
+
+        extra.click()
+        extra.menuItems["Open Svalbard"].click()
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForActivationPolicy(.regular))
     }
 
     @MainActor
@@ -72,7 +104,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
         extra.click()
         extra.menuItems["Settings…"].click()
-        XCTAssertTrue(app.staticTexts["Amazon S3 Access Key"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["General"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
     }
 
@@ -98,7 +130,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForActivationPolicy(.regular))
         app.typeKey(",", modifierFlags: .command)
-        XCTAssertTrue(app.staticTexts["Amazon S3 Access Key"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["General"].waitForExistence(timeout: 10))
 
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(window.waitForNonExistence(timeout: 5))
@@ -116,7 +148,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(waitForActivationPolicy(.accessory))
         extra.click()
         extra.menuItems["Settings…"].click()
-        XCTAssertTrue(app.staticTexts["Amazon S3 Access Key"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["General"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(waitForActivationPolicy(.regular))
     }

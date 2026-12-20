@@ -21,6 +21,13 @@ struct SvalbardApp: App {
             MainWindow().onAppear(perform: NSApp.enterDock)
         }
         .defaultSize(width: 1000, height: 620)
+        // MenuBarGlyph opens it instead, unless launchd started the app.
+        // Never restored: launchd's instance otherwise reopened the window
+        // that the instance it replaced, or a crash, had left open. Disabling
+        // it only in launchd's instance was not enough (seen on macOS 27.3;
+        // unverified as a guarantee).
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .commands {
             // Instead of Quit, so Cmd-Q never stops backups. Only the menu bar
             // menu and requests from outside the app, such as logout, quit.
@@ -45,6 +52,11 @@ struct SvalbardApp: App {
 }
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before the app shows in the Dock; a window brings it there.
+        if Launch.isByLaunchd { NSApp.setActivationPolicy(.accessory) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowWillClose),
