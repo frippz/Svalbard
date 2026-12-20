@@ -114,10 +114,11 @@ added again.
 - **restic says which files it could not read** in its JSON output, and exits 3.
 - **A limited grant looks like no grant, except to a read inside the chosen
   folders.** So one readable protected file does not prove full access.
-- **A check of the folders in a backup plan cannot prove access either.** Without
-  a grant restic reported no error for the home folder and its `Library`, only for
-  `Library/Safari` inside them. Such a check can find a refused folder early, but
-  only the errors of a real run show everything that was refused.
+- **A check of the folders in a backup plan should not prove access either**
+  (**Unverified**: only files were passed to restic). Without a grant restic
+  read the metadata of the home folder and its `Library` without an error, and
+  failed only on `Library/Safari` inside them. So the errors of a real run are the
+  surer sign.
 - **Nothing found here tells a missing grant from a limited one.** The private
   macOS call `TCCAccessPreflight`, which reports the grant without a read, gave one answer for the life
   of a process: "denied" after the grant was given, and "granted" after it was
@@ -151,8 +152,8 @@ differed from the plan:
 - macOS keeps a record of the agent among its background items, marked disabled,
   as it does for the prototype of #5. The only way found to delete it,
   `sfltool resetbtm`, resets the records of every app (**Unverified**, and not
-  run), so it was left. `sfltool dumpbtm` shows it, and can ask for an
-  administrator's password.
+  run), so it was left. `sfltool dumpbtm` shows it, but hung
+  once, perhaps waiting for a password (**Unverified**).
 
 ## Limitations
 

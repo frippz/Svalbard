@@ -9,7 +9,7 @@ Run from the repository root, with a code signing certificate's SHA-1 hash:
     $run start     # build the app and register it as a launch agent
     $run try       # the app, then restic, read the targets
     $run rebuild   # a second build with the same certificate, registered again
-    $run state     # what launchd and macOS know about the app
+    $run state     # what launchd knows about the app, and its log
     $run cleanup   # remove all of it, and check that it is gone
 
 Everything is kept in the gitignored out/ folder beside scripts/. The script
@@ -159,11 +159,14 @@ def rebuild():
 def attempt():
     for who in ("app", "restic"):
         seen = len(log_text())
-        open(f"{WORK}/try-{who}", "w").close()
-        wait(f"{who}: done", seen, 330)
-        if os.path.exists(f"{WORK}/try-{who}"):
-            os.remove(f"{WORK}/try-{who}")
-            sys.exit("the app did not read the request; is it running?")
+        request = f"{WORK}/try-{who}"
+        open(request, "w").close()
+        try:
+            wait(f"{who}: done", seen, 330)
+        finally:
+            if os.path.exists(request):  # or the next instance would act on it
+                os.remove(request)
+                print("the app did not read the request; is it running?")
 
 
 def state():
@@ -190,6 +193,8 @@ def cleanup():
     if os.path.exists(PROGRAM):
         step("unregister", PROGRAM, "unregister")
         step("privacy records", "tccutil", "reset", "All", ID)  # always with the ID, to touch no other app
+    else:
+        print("no app to unregister, and no privacy records reset")
     step("job", "launchctl", "bootout", JOB, fine=(0, 3, 113))
     time.sleep(1)
     step("the job is still loaded", "launchctl", "print", JOB, fine=(113,))
@@ -207,7 +212,7 @@ def cleanup():
         if ID in step("Launch Services dump", LSREGISTER, "-dump"):
             failed.append("Launch Services still knows the app")
     # macOS keeps a disabled background item record; see the README. It is not
-    # read here, because sfltool can wait for an administrator's password.
+    # read here, because sfltool once hung, perhaps waiting for a password.
     print("cleanup: " + ("; ".join(failed) + (f"; kept {WORK}" if os.path.exists(WORK) else "") if failed else "done, and the files are gone"))
     sys.exit(1 if failed else 0)
 
