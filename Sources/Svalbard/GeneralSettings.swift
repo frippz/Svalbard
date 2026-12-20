@@ -48,7 +48,7 @@ struct GeneralSettingsView: View {
     private var footer: String {
         settings.state == .unavailable
             ? "Not available in this build, because it is not signed with a certificate. Config/Project.xcconfig says how to sign it."
-            : "Svalbard starts in the menu bar, without a window, and starts again if it crashes. Settings closes and opens again when you change this."
+            : "Svalbard starts in the menu bar, without a window, and starts again if it crashes. Settings may close and open again when you change this."
     }
 }
 

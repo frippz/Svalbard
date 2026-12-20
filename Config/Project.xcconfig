@@ -35,7 +35,8 @@ DEBUG_INFORMATION_FORMAT[config=Release] = dwarf-with-dsym
 
 // Signing. Ad-hoc ("-") needs no certificate, so the app builds anywhere,
 // CI included, but its code identity changes with every build: macOS then
-// forgets Full Disk Access and Keychain grants (unverified). For a stable identity,
+// forgets Full Disk Access and Keychain grants (unverified), and Svalbard cannot
+// start at login. For a stable identity,
 // create Local.xcconfig at the repository root (gitignored) with your team:
 //
 //   DEVELOPMENT_TEAM = <your team ID>

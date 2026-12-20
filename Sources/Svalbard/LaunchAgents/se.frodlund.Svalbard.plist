@@ -11,7 +11,8 @@
 		<string>Svalbard</string>
 		<string>--launch-agent</string>
 	</array>
-	<!-- Starts it at login and after a crash, not after the user quits it. -->
+	<!-- Starts it at login and after a crash, not after the user quits it:
+	     docs/research/0005-background-execution/README.md#crash-quit-and-cancel -->
 	<key>KeepAlive</key>
 	<dict>
 		<key>SuccessfulExit</key>

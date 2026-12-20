@@ -22,6 +22,8 @@ struct SvalbardApp: App {
         }
         .defaultSize(width: 1000, height: 620)
         // MenuBarGlyph opens it instead, unless launchd started the app.
+        // Opening a running Svalbard without a window from Finder still opened
+        // this one (seen on macOS 27.3; unverified as a guarantee).
         // Never restored: launchd's instance otherwise reopened the window
         // that the instance it replaced, or a crash, had left open. Disabling
         // it only in launchd's instance was not enough (seen on macOS 27.3;

@@ -33,7 +33,8 @@ struct SystemLaunchAgent: LaunchAgent {
 
     @concurrent func status() async -> SMAppService.Status { service.status }
 
-    /// launchd starts its instance at once, which then replaces this one.
+    /// launchd starts its instance at once (SMAppService.h), which then
+    /// replaces this one.
     @concurrent func register() async throws { try service.register() }
 
     /// Unregistering kills the instance launchd started (SMAppService.h), so

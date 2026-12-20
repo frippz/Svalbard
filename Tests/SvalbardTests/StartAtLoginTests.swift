@@ -53,7 +53,9 @@ private actor FakeAgent: LaunchAgent {
     func set(_ status: SMAppService.Status) { current = status }
     func register() throws {
         changes.append("register")
-        // macOS can refuse to start an agent that it has registered.
+        // kSMErrorLaunchDeniedByUser: the user has not approved the agent
+        // (SMAppService.h). That the status is then requiresApproval is
+        // unverified.
         if error == nil || statusAfterRegistering == .requiresApproval { current = statusAfterRegistering }
         if let error { throw error }
     }
