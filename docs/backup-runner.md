@@ -165,8 +165,10 @@ A restore from Flexible Retrieval or Deep Archive first asks S3 to bring the
 packs back, which takes up to 12 hours from Deep Archive at the Standard tier
 and 48 at Bulk ([storage
 classes](research/0002-glacier-restic/README.md#what-each-storage-class-needs)).
-[ADR 0002](adr/0002-restic-engine.md) allows Deep Archive destinations; a
-restore from Flexible Retrieval has not been tested.
+[ADR 0002](adr/0002-restic-engine.md) allows Deep Archive destinations. Svalbard
+does not offer Flexible Retrieval until a restore from it is tested, and a
+restore from Deep Archive is tested again before Svalbard bundles a newer
+restic, because the feature it needs is Alpha.
 
 **Before it starts,** the user sees the size, the longest wait, the estimated
 retrieval and download cost, and chooses the tier. Nothing is requested before
