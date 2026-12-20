@@ -3,7 +3,12 @@
 How Svalbard drives restic: when it starts a run, what it passes, how it
 survives sleep and long waits, and when it calls a run a success.
 
-**Proposed design; nothing here is built.** It assumes restic 0.20.0, the
+**Mostly a proposed design.** Built so far: the app
+[bundles restic](#the-bundled-restic), and `ResticRunner` starts one restic
+process with the environment in [Reaching restic](#credentials), except the
+feature flag of an archive restore, reads its output, reports its
+[exit code](#a-backup-run) and cancels it. Nothing in the app calls it yet, and
+everything else here is planned. The design assumes restic 0.20.0, the
 engine [ADR 0002](adr/0002-restic-engine.md) chose.
 The runner lives in the app itself, which `launchd` starts, as
 [ADR 0005](adr/0005-launch-agent.md) decides.
@@ -37,6 +42,20 @@ time, which removes three problems at once: a prune beside a backup fails
 two backups compete, and nobody can tell whose lock is whose. The cost is that
 a backup set makes no backups while an archive restore from it waits; its
 plan's other backup sets are unaffected. See [Open questions](#open-questions).
+
+## The bundled restic
+
+- **Source.** `scripts/fetch-restic` downloads restic's official release and
+  checks it against the SHA-256 pinned in
+  [`Config/Restic.xcconfig`](../Config/Restic.xcconfig). The program is not in
+  Git.
+- **Build.** The build checks the program against the pin again and stops when
+  it is missing or different. It never downloads.
+- **Signing.** restic sits beside Svalbard's own executable and is signed with
+  the app's identity and the hardened runtime, the layout in which one Full
+  Disk Access grant [covered both](research/0044-full-disk-access/README.md#what-the-app-and-restic-could-read).
+  After that its hash is no longer the pinned one; the app's signature covers
+  it instead.
 
 ## Scheduling
 

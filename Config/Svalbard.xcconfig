@@ -1,4 +1,5 @@
 #include "Project.xcconfig"
+#include "Restic.xcconfig"
 
 PRODUCT_NAME = Svalbard
 PRODUCT_BUNDLE_IDENTIFIER = se.frodlund.Svalbard

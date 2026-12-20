@@ -11,6 +11,9 @@ DerivedData/
 # Logs from scripts/check and the checks-runner agent
 test-results/
 
+# The restic program, from scripts/fetch-restic
+.restic/
+
 # Local, per-developer settings, such as DEVELOPMENT_TEAM
 Local.xcconfig
 

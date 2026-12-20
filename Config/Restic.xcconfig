@@ -1,0 +1,12 @@
+// The restic release that Svalbard bundles, pinned here and nowhere else:
+// scripts/fetch-restic reads this file, and the "Verify restic" build phase
+// gets the values as build settings.
+//
+// Before a newer version, test a restore from S3 Glacier Deep Archive again:
+// the feature it needs is Alpha, see docs/backup-runner.md#restoring-from-glacier.
+
+RESTIC_VERSION = 0.20.0
+// Of restic_<version>_darwin_arm64.bz2, as in the release's SHA256SUMS.
+RESTIC_DOWNLOAD_SHA256 = 0962c515acd9fb6937a658e9d8505200f72a6a0c6a2d334c0290b8002377dfb7
+// Of the program inside it.
+RESTIC_SHA256 = 9263cc41641f056b32a09ac133974bed8359d3310d2f42f9e9e46b19760d80bf

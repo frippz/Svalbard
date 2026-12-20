@@ -1,0 +1,257 @@
+import Foundation
+import OSLog
+
+struct ResticCommand: Equatable, Sendable {
+    /// restic's name for it, such as `backup`.
+    var name: String
+    /// What follows the name. Never a secret: other processes can read it.
+    var arguments: [String] = []
+
+    var isBackup: Bool { name == "backup" }
+}
+
+/// Where a repository is and what opens it.
+struct ResticRepository: Sendable {
+    var location: String
+    var password: String
+    var s3AccessKey: S3AccessKey?
+}
+
+// Printing, interpolating, dumping or logging it must not reveal the password.
+extension ResticRepository: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    var description: String { "ResticRepository(redacted)" }
+    var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+/// How a restic process ended. It repeats what restic said, which is not yet
+/// proof of a backup: see docs/backup-runner.md#a-backup-run.
+enum ResticOutcome: Equatable, Sendable {
+    /// Exit 0. After a backup, the snapshot must still be confirmed.
+    case finished
+    /// A backup that left out the files in `ResticResult.errors`.
+    case someFilesUnreadable
+    /// A `forget` that kept snapshots it should have removed.
+    case someSnapshotsNotRemoved
+    case noRepository
+    case locked
+    case wrongPassword
+    /// The caller cancelled the run.
+    case cancelled
+    case failed(Failure)
+
+    enum Failure: Equatable, Sendable {
+        case exit(Int32)
+        case signal(Int32)
+        case notStarted(reason: String)
+    }
+
+    /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L148-L176
+    /// An exit 130 that the caller did not ask for is a failure, like every
+    /// code not listed here.
+    init(exitCode: Int32, of command: ResticCommand) {
+        self = switch (exitCode, command.name) {
+        case (0, _): .finished
+        case (3, "backup"): .someFilesUnreadable
+        case (3, "forget"): .someSnapshotsNotRemoved
+        case (10, _): .noRepository
+        case (11, _): .locked
+        case (12, _): .wrongPassword
+        default: .failed(.exit(exitCode))
+        }
+    }
+}
+
+struct ResticResult: Equatable, Sendable {
+    var outcome: ResticOutcome
+    /// The last one a backup printed.
+    var summary: BackupSummary?
+    /// What a backup could not read.
+    var errors: [BackupError] = []
+    /// Everything else restic wrote to stderr, for an error report.
+    var errorText = ""
+}
+
+/// Starts one restic process for each call.
+struct ResticRunner: Sendable {
+    /// The restic inside the app, put there by the "Copy restic" build phase.
+    static let bundled = Bundle.main.bundleURL.appending(path: "Contents/MacOS/restic")
+
+    var executable = bundled
+    /// How long a cancelled restic gets to stop by itself.
+    var gracePeriod: Duration = .seconds(30)
+
+    /// Returns when restic has ended. Cancelling the task stops restic.
+    ///
+    /// - Parameter onMessage: called with each message as it arrives, from two
+    ///   tasks at once: one reads stdout and the other stderr.
+    func run(
+        _ command: ResticCommand,
+        in repository: ResticRepository,
+        onMessage: @escaping @Sendable (ResticMessage) -> Void = { _ in }
+    ) async -> ResticResult {
+        let result = await start(command, in: repository, onMessage: onMessage)
+        log(result, of: command)
+        return result
+    }
+
+    private func start(
+        _ command: ResticCommand,
+        in repository: ResticRepository,
+        onMessage: @escaping @Sendable (ResticMessage) -> Void
+    ) async -> ResticResult {
+        if Task.isCancelled { return ResticResult(outcome: .cancelled) }
+
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = [command.name, "--json"] + command.arguments
+        process.environment = environment(for: repository)
+        // So that restic can never wait for someone to type a password.
+        process.standardInput = FileHandle.nullDevice
+        let stdout = Pipe(), stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        let (ended, end) = AsyncStream<Void>.makeStream()
+        process.terminationHandler = { _ in end.finish() }
+
+        do { try process.run() } catch {
+            return ResticResult(outcome: .failed(.notStarted(reason: error.localizedDescription)))
+        }
+
+        // Both are read all the time, because restic stalls when a pipe is
+        // full. Tasks of their own, so cancelling this one does not stop them.
+        let out = PipeReader(stdout), err = PipeReader(stderr)
+        let reading = Task {
+            var summary: BackupSummary?
+            for await line in out.lines {
+                guard let message = ResticMessage(line: line, from: command) else { continue }
+                if case .summary(let last) = message { summary = last }
+                onMessage(message)
+            }
+            return summary
+        }
+        let readingErrors = Task {
+            var errors: [BackupError] = [], text: [String] = []
+            for await line in err.lines {
+                let message = ResticMessage(line: line, from: command)
+                switch message {
+                case .error(let error): errors.append(error)
+                case .exitError(_, let reason): text.append(reason)
+                default: text.append(String(decoding: line, as: UTF8.self))
+                }
+                if let message { onMessage(message) }
+            }
+            return (errors, text.joined(separator: "\n"))
+        }
+
+        await withTaskCancellationHandler {
+            // Not a child of this task, which would stop waiting when cancelled.
+            await Task { for await _ in ended {} }.value
+        } onCancel: {
+            process.interrupt()
+            Task {
+                try? await Task.sleep(for: gracePeriod)
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+        }
+        // A program restic started, such as ssh, can hold the pipes open after
+        // a killed restic. What restic itself wrote is read long before this.
+        let giveUp = Task {
+            try await Task.sleep(for: .seconds(5))
+            out.stop()
+            err.stop()
+        }
+        let summary = await reading.value
+        let (errors, errorText) = await readingErrors.value
+        giveUp.cancel()
+
+        let outcome: ResticOutcome = if Task.isCancelled {
+            .cancelled
+        } else if process.terminationReason == .uncaughtSignal {
+            .failed(.signal(process.terminationStatus))
+        } else {
+            ResticOutcome(exitCode: process.terminationStatus, of: command)
+        }
+        return ResticResult(outcome: outcome, summary: summary, errors: errors, errorText: errorText)
+    }
+
+    /// All that restic gets, until an archive restore needs a feature flag, so nothing in Svalbard's own environment can
+    /// change a run: docs/backup-runner.md#credentials.
+    private func environment(for repository: ResticRepository) -> [String: String] {
+        var environment = [
+            "RESTIC_REPOSITORY": repository.location,
+            "RESTIC_PASSWORD": repository.password,
+            "HOME": NSHomeDirectory(),
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        ]
+        if let key = repository.s3AccessKey {
+            environment["AWS_ACCESS_KEY_ID"] = key.id
+            environment["AWS_SECRET_ACCESS_KEY"] = key.secret
+        }
+        return environment
+    }
+
+    private func log(_ result: ResticResult, of command: ResticCommand) {
+        let name = command.name
+        switch result.outcome {
+        case .finished:
+            Self.logger.notice("restic \(name, privacy: .public) finished")
+        case .cancelled:
+            Self.logger.notice("restic \(name, privacy: .public) was cancelled")
+        case .failed(.notStarted(let reason)):
+            Self.logger.error("restic \(name, privacy: .public) could not start: \(reason, privacy: .private)")
+        default:
+            let outcome = String(describing: result.outcome)
+            Self.logger.error("restic \(name, privacy: .public) ended with \(outcome, privacy: .public): \(result.errorText, privacy: .private)")
+        }
+        for error in result.errors {
+            Self.logger.error("restic \(name, privacy: .public) could not read \(error.item, privacy: .private): \(error.message, privacy: .private)")
+        }
+    }
+
+    private static let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "restic")
+}
+
+/// Splits what arrives in a pipe into lines.
+private struct PipeReader: Sendable {
+    let lines: AsyncStream<Data>
+    private let stopReading: @Sendable () -> Void
+
+    init(_ pipe: Pipe) {
+        let handle = pipe.fileHandleForReading
+        let (chunks, continuation) = AsyncStream<Data>.makeStream()
+        handle.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                continuation.finish()
+            } else {
+                continuation.yield(data)
+            }
+        }
+        stopReading = {
+            handle.readabilityHandler = nil
+            continuation.finish()
+        }
+        lines = AsyncStream { output in
+            Task {
+                var rest = Data()
+                for await chunk in chunks {
+                    var parts = chunk.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+                    let last = parts.removeLast()
+                    for part in parts {
+                        rest.append(part)
+                        if !rest.isEmpty { output.yield(rest) }
+                        rest = Data()
+                    }
+                    rest.append(last)
+                }
+                if !rest.isEmpty { output.yield(rest) }
+                output.finish()
+            }
+        }
+    }
+
+    /// Ends `lines` after what has already arrived.
+    func stop() { stopReading() }
+}

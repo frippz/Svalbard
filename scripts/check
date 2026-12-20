@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The local gate AGENTS.md#the-gate requires, and what CI runs: the Markdown
 # checks, then, unless every changed file is Markdown, the Claude guard's
-# tests, the build and the unit tests, and with --ui the UI tests. On success
+# tests, fetching restic when it is missing, the build and the unit tests, and
+# with --ui the UI tests. On success
 # with a clean working tree it records the tree of HEAD where
 # .githooks/pre-push reads it.
 #
@@ -46,6 +47,9 @@ python3 scripts/check-docs.py
 if ! $docs_only; then
   echo "Gate: Claude guard tests"
   python3 scripts/test-claude-guard.py
+
+  echo "Gate: restic"
+  scripts/fetch-restic
 
   mkdir -p test-results
 

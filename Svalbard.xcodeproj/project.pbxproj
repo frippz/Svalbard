@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		905CBD4E7FA12368DBE407C9 /* restic in Copy restic */ = {isa = PBXBuildFile; fileRef = 8F4BAC3D6E901257CAD3F6B8 /* restic */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		762DB0A31EFF0B1D3C49895E /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -34,9 +38,21 @@
 			name = "Launch Agents";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7E3A9B2C5D8F0146B9C2E5A7 /* Copy restic */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				905CBD4E7FA12368DBE407C9 /* restic in Copy restic */,
+			);
+			name = "Copy restic";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		8F4BAC3D6E901257CAD3F6B8 /* restic */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = restic; sourceTree = DERIVED_FILE_DIR; };
 		361CB43A5CDDA873B8213A9B /* SvalbardTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SvalbardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7EFF5B9D8CCB255658DC9D7A /* Svalbard.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Svalbard.xcconfig; sourceTree = "<group>"; };
 		9513B56611E05C2D676BDA09 /* SvalbardUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SvalbardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -127,6 +143,7 @@
 				A367F262F38B5FBB9B262ABC /* Sources/Svalbard */,
 				CA7CA15CE98A963A032E21AF /* Tests/SvalbardTests */,
 				D6CB62179592D9EDAC21EE59 /* Tests/SvalbardUITests */,
+				8F4BAC3D6E901257CAD3F6B8 /* restic */,
 				7C518C224695E5C406D6684C /* Products */,
 			);
 			sourceTree = "<group>";
@@ -185,6 +202,8 @@
 				059F429C5BD927D8C664D856 /* Sources */,
 				DDE5F3336422C36F4EEE5CD4 /* Resources */,
 				8E4B2D6F1A3C5E7092B4D6F8 /* Launch Agents */,
+				6D2F8A1B4C7E9035A8B1D4F6 /* Verify restic */,
+				7E3A9B2C5D8F0146B9C2E5A7 /* Copy restic */,
 			);
 			buildRules = (
 			);
@@ -267,6 +286,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		6D2F8A1B4C7E9035A8B1D4F6 /* Verify restic */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/.restic/restic",
+			);
+			name = "Verify restic";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/restic",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nif ! echo \"$RESTIC_SHA256  $SCRIPT_INPUT_FILE_0\" | /usr/bin/shasum -a 256 -c --status -; then\n  echo \"error: restic $RESTIC_VERSION is missing or does not match Config/Restic.xcconfig. Run scripts/fetch-restic, then build again.\" >&2\n  exit 1\nfi\n# Xcode leaves out the hardened runtime when it signs ad hoc. The copy phase signs\n# restic again with the app's identity and keeps this flag. codesign writes a file\n# beside the one it signs, which the script sandbox allows only in a temporary folder.\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT\ncp \"$SCRIPT_INPUT_FILE_0\" \"$work/restic\"\n/usr/bin/codesign --force --sign - --options runtime \"$work/restic\"\ncp -f \"$work/restic\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		059F429C5BD927D8C664D856 /* Sources */ = {
