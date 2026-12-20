@@ -90,9 +90,9 @@ repository that has gone missing is an error, never a reason to create one.
 | 130 | cancelled | failed, retried |
 | other | failed | failed, retried |
 
-Full Disk Access granted to Svalbard also covers restic. Without it, or when the
-user limited it to some folders, restic exits 3 and names the files it was
-refused
+Full Disk Access granted to Svalbard also covers restic. When the backup includes
+protected files that Svalbard has no access to, because the grant is missing or
+limited to other folders, restic exits 3 and names the files it was refused
 ([access check](research/0044-full-disk-access/README.md#what-the-app-and-restic-could-read)).
 
 When the user cancelled the operation, it ends as cancelled whatever the exit

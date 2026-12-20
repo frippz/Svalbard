@@ -94,7 +94,7 @@ func tryRestic() {
     let start = Date()
     let done = DispatchSemaphore(value: 0)
     restic.terminationHandler = { _ in done.signal() }
-    do { try restic.run() } catch { return log("restic: did not start: \(error)") }
+    do { try restic.run() } catch { log("restic: did not start: \(error)"); return log("restic: done") }
     log("restic: started as \(restic.processIdentifier); responsible: \(responsible(for: restic.processIdentifier))")
     if done.wait(timeout: .now() + patience) == .timedOut {
         log("restic: no answer after \(Int(patience)) s, sending SIGINT as a cancel would")
@@ -102,7 +102,7 @@ func tryRestic() {
         if done.wait(timeout: .now() + 10) == .timedOut {
             log("restic: still running 10 s after SIGINT, sending SIGKILL")
             kill(restic.processIdentifier, SIGKILL)
-            if done.wait(timeout: .now() + 10) == .timedOut { return log("restic: still there 10 s after SIGKILL") }
+            if done.wait(timeout: .now() + 10) == .timedOut { log("restic: still there 10 s after SIGKILL"); return log("restic: done") }
         }
     }
     log("restic: \(restic.terminationReason == .exit ? "exit" : "signal") \(restic.terminationStatus) after \(String(format: "%.1f", -start.timeIntervalSinceNow)) s")
@@ -154,6 +154,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
 switch role {
 case "register", "unregister":
+    if role == "unregister", [.notRegistered, .notFound].contains(agent.status) {
+        print("nothing to unregister, status \(agent.status.rawValue)")
+        exit(0)
+    }
     do {
         if role == "register" { try agent.register() } else { try await agent.unregister() }
         print("\(role) ok, status \(agent.status.rawValue)")

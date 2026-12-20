@@ -69,7 +69,7 @@ def wait(text, seen, seconds):
     new = log_text()[seen:]
     print(new.replace(WORK, "$WORK"), end="")
     if text not in new:
-        print(f"(nothing logged {text!r} in {seconds} s)")
+        sys.exit(f"(nothing logged {text!r} in {seconds} s)")
 
 
 def fetch():
@@ -92,6 +92,7 @@ def sign(path):
 
 
 def build(second):
+    """Builds and signs a new app beside the installed one; returns its path."""
     new = f"{WORK}/new.app"
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(f"{new}/Contents/MacOS")
@@ -109,6 +110,10 @@ def build(second):
                        "KeepAlive": {"SuccessfulExit": False}}, f)
     sign(f"{new}/Contents/MacOS/restic")
     sign(new)
+    return new
+
+
+def install(new):
     shutil.rmtree(APP, ignore_errors=True)
     os.rename(new, APP)
     run(LSREGISTER, "-f", APP)
@@ -135,16 +140,19 @@ def start():
         f.write("\n".join(TARGETS))
     run(RESTIC, "init", env={"RESTIC_REPOSITORY": f"{WORK}/repo", "RESTIC_PASSWORD": "disposable",
                              "RESTIC_CACHE_DIR": f"{WORK}/cache", "HOME": WORK})
-    build(second=False)
+    install(build(second=False))
     register()
 
 
 def rebuild():
+    new = build(second=True)  # first, so that a failed build leaves the agent as it was
     print(run(PROGRAM, "unregister").stdout, end="")
     end = time.time() + 15
     while time.time() < end and run("launchctl", "print", JOB, check=False).returncode == 0:
         time.sleep(0.2)
-    build(second=True)
+    if run("launchctl", "print", JOB, check=False).returncode == 0:
+        sys.exit("launchd still runs the old app; run rebuild again")
+    install(new)
     register()
 
 
@@ -158,46 +166,48 @@ def attempt():
             sys.exit("the app did not read the request; is it running?")
 
 
-def login_items():
-    """macOS's background item records that name the app."""
-    r = run("sfltool", "dumpbtm", check=False)
-    if r.returncode:
-        return None
-    return [x.strip() for x in r.stdout.splitlines() if ID in x]
-
-
 def state():
     r = run("launchctl", "print", JOB, check=False)
     keep = ("state =", "last exit code", "last terminating signal", "runs =", "pid =")
     print("launchd: " + ("; ".join(x.strip() for x in r.stdout.splitlines() if x.strip().startswith(keep)) or "not loaded"))
-    items = login_items()
-    print("lines naming the app in the background item records: " + ("not readable" if items is None else str(len(items))))
     print(log_text().replace(WORK, "$WORK"), end="")
 
 
 def cleanup():
+    """Undoes every step, whatever happens to the others; can be run again."""
     failed = []
 
     def step(name, *args, fine=(0,)):
-        r = run(*args, check=False)
-        if r.returncode not in fine:
-            failed.append(f"{name}: exit {r.returncode} {(r.stdout + r.stderr).strip()}")
+        try:
+            r = run(*args, check=False)
+            if r.returncode not in fine:
+                failed.append(f"{name}: exit {r.returncode} {(r.stdout + r.stderr).strip()}")
+            return r.stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            failed.append(f"{name}: {e}")
+            return ""
 
     if os.path.exists(PROGRAM):
         step("unregister", PROGRAM, "unregister")
-        step("privacy records", "tccutil", "reset", "All", ID)  # never without the ID: that resets every app
+        step("privacy records", "tccutil", "reset", "All", ID)  # always with the ID, to touch no other app
     step("job", "launchctl", "bootout", JOB, fine=(0, 3, 113))
     time.sleep(1)
     step("the job is still loaded", "launchctl", "print", JOB, fine=(113,))
-    step("a process is left", "pgrep", "-f", f"{WORK}/", fine=(1,))
+    # launchd's instance names only WORK in its arguments, without a slash.
+    step("a process is left", "pgrep", "-f", WORK, fine=(1,))
     if not failed:
-        shutil.rmtree(OUT)
+        try:
+            if os.path.exists(OUT):
+                shutil.rmtree(OUT)
+        except OSError as e:
+            failed.append(f"files: {e}")
         # Last: done before the files were deleted, it left a record behind.
-        step("Launch Services", LSREGISTER, "-u", APP)
-        if ID in run(LSREGISTER, "-dump").stdout:
+        # Its exit code does not matter when the record is already gone.
+        step("Launch Services", LSREGISTER, "-u", APP, fine=range(-255, 256))
+        if ID in step("Launch Services dump", LSREGISTER, "-dump"):
             failed.append("Launch Services still knows the app")
-    items = login_items()  # macOS keeps these, disabled; see the README
-    print("lines naming the app in the background item records: " + ("not readable" if items is None else str(len(items))))
+    # macOS keeps a disabled background item record; see the README. It is not
+    # read here, because sfltool can wait for an administrator's password.
     print("cleanup: " + ("; ".join(failed) + (f"; kept {WORK}" if os.path.exists(WORK) else "") if failed else "done, and the files are gone"))
     sys.exit(1 if failed else 0)
 

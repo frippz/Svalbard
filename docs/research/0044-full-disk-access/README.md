@@ -45,8 +45,11 @@ restic on the same files:
 - `/Library/Application Support/com.apple.TCC/TCC.db`, a system file;
 - `~/Library/Safari/Bookmarks.plist`, a file in the user's home folder.
 
-restic ran `backup --dry-run` against a new repository in the test folder. A dry
-run reads the files but stores nothing, so no private file was copied.
+restic ran `backup --dry-run` against a new repository in the test folder, which
+does not write to the repository
+([restic](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/040_backup.rst?plain=1#L322-L328)).
+So no private file was copied; after a run the repository held no data files.
+That it read the files is seen in its errors and byte counts.
 
 The developer changed the grant in System Settings and logged out; the script
 did the rest, one command a step:
@@ -58,7 +61,8 @@ $run fetch && $run start
 $run try        # without a grant
 $run try        # after granting Full Disk Access
 $run rebuild && $run try
-$run try        # after limiting the grant to ~/Library/Safari
+$run try        # after removing the app from the list, adding it again and
+                # limiting it to ~/Library/Safari with Choose Folder
 $run state      # after logging out and in, then try again
 $run cleanup
 ```
@@ -109,10 +113,13 @@ added again.
   within a tenth of a second. No read waited for an answer.
 - **restic says which files it could not read** in its JSON output, and exits 3.
 - **A limited grant looks like no grant, except to a read inside the chosen
-  folders.** So trying one protected file is not enough: Svalbard must try to
-  read in each folder it backs up, or rely on restic's errors.
-- **Nothing found here tells a missing grant from a limited one.** A private
-  macOS call that reports the grant without a read gave one answer for the life
+  folders.** So one readable protected file does not prove full access.
+- **A check of the folders in a backup plan cannot prove access either.** Without
+  a grant restic reported no error for the home folder and its `Library`, only for
+  `Library/Safari` inside them. Such a check can find a refused folder early, but
+  only the errors of a real run show everything that was refused.
+- **Nothing found here tells a missing grant from a limited one.** The private
+  macOS call `TCCAccessPreflight`, which reports the grant without a read, gave one answer for the life
   of a process: "denied" after the grant was given, and "granted" after it was
   limited. In a new process it said "denied" under the limited grant, though the
   chosen folder could be read. Svalbard should not use it.
@@ -140,10 +147,12 @@ protected files again. That copy was then removed in the same way. Two things
 differed from the plan:
 
 - A Launch Services record was left when it was removed before the files. The
-  script now removes it after them, which worked in two later runs.
+  script now removes it after them, which worked in each later run.
 - macOS keeps a record of the agent among its background items, marked disabled,
   as it does for the prototype of #5. The only way found to delete it,
-  `sfltool resetbtm`, resets the records of every app, so it was left.
+  `sfltool resetbtm`, resets the records of every app (**Unverified**, and not
+  run), so it was left. `sfltool dumpbtm` shows it, and can ask for an
+  administrator's password.
 
 ## Limitations
 
@@ -174,13 +183,13 @@ differed from the plan:
   listed. "Operation not permitted" is the sign that access is the likely cause,
   so Svalbard can point the user to System Settings.
 - **Svalbard must not say that it has Full Disk Access because one read
-  worked.** It can say which of the folders in a backup plan it could not read.
+  worked.** It can say which files a backup could not read.
 - Development builds signed with the same certificate need one grant, not one a
   build.
 
 ## Next steps
 
-- When the first-run and backup plan screens are planned: check access to each
-  chosen folder, and explain Choose Folder to the user.
+- When the first-run and backup plan screens are planned: explain Choose Folder
+  to the user, and show the files a backup was refused as a problem with access.
 - When [#38](https://github.com/frippz/Svalbard/issues/38) is triaged again:
   test a logout while restic runs.
