@@ -1,8 +1,19 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Drive restic, and defer S3 Glacier Deep Archive
+
+Accepted by [#10](https://github.com/frippz/Svalbard/issues/10), which also
+ends the deferral: Svalbard may offer Deep Archive destinations, because
+[restores from it were verified](../research/0008-glacier-live-run/README.md#results)
+and the early deletion charge for packs an interrupted backup leaves behind is
+accepted. `s3-restore` is still Alpha, so a restore from Deep Archive is tested
+again before Svalbard bundles a newer restic. The decision also rests on the
+[engine evaluation](../research/0001-backup-engine-evaluation/README.md), the
+[fidelity spike](../research/0003-filesystem-fidelity/README.md#results) and the
+[NAS run](../research/0007-nas-lifecycle/README.md#nas-run), where restic
+reported success for a backup whose share had vanished.
 
 Svalbard needs an established engine whose backups keep every file's data
 and user-visible metadata, and stay recoverable without Svalbard. We
