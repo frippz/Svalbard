@@ -29,7 +29,9 @@ extension ResticRepository: CustomStringConvertible, CustomDebugStringConvertibl
 enum ResticOutcome: Equatable, Sendable {
     /// Exit 0. After a backup, the snapshot must still be confirmed.
     case finished
-    /// A backup that left out the files in `ResticResult.errors`.
+    /// A backup that left something out: what is in `ResticResult.errors`, and
+    /// sources that do not exist, which restic names only in plain text, so in
+    /// `ResticResult.errorText` (seen with 0.20.0).
     case someFilesUnreadable
     /// A `forget` that kept snapshots it should have removed.
     case someSnapshotsNotRemoved
@@ -66,7 +68,7 @@ struct ResticResult: Equatable, Sendable {
     var outcome: ResticOutcome
     /// The last one a backup printed.
     var summary: BackupSummary?
-    /// What a backup could not read.
+    /// What a backup could not read, each item once.
     var errors: [BackupError] = []
     /// Everything else restic wrote to stderr, for an error report.
     var errorText = ""
@@ -118,8 +120,8 @@ struct ResticRunner: Sendable {
             return ResticResult(outcome: .failed(.notStarted(reason: error.localizedDescription)))
         }
 
-        // Both are read all the time, because restic stalls when a pipe is
-        // full. Tasks of their own, so cancelling this one does not stop them.
+        // Both are read all the time, so a full pipe never makes restic wait.
+        // Tasks of their own, so cancelling this one does not stop them.
         let out = PipeReader(stdout), err = PipeReader(stderr)
         let reading = Task {
             var summary: BackupSummary?
@@ -132,10 +134,14 @@ struct ResticRunner: Sendable {
         }
         let readingErrors = Task {
             var errors: [BackupError] = [], text: [String] = []
+            // restic 0.20.0 names an unreadable folder twice: when it counts
+            // the files and when it backs them up.
+            var items: Set<String> = []
             for await line in err.lines {
                 let message = ResticMessage(line: line, from: command)
                 switch message {
-                case .error(let error): errors.append(error)
+                case .error(let error):
+                    if error.item.isEmpty || items.insert(error.item).inserted { errors.append(error) }
                 case .exitError(_, let reason): text.append(reason)
                 default: text.append(String(decoding: line, as: UTF8.self))
                 }
@@ -151,11 +157,14 @@ struct ResticRunner: Sendable {
             process.interrupt()
             Task {
                 try? await Task.sleep(for: gracePeriod)
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                if process.isRunning {
+                    Self.logger.error("restic \(command.name, privacy: .public) did not stop when cancelled, so it is killed")
+                    kill(process.processIdentifier, SIGKILL)
+                }
             }
         }
-        // A program restic started, such as ssh, can hold the pipes open after
-        // a killed restic. What restic itself wrote is read long before this.
+        // A program that restic started, such as ssh, could hold the pipes open
+        // after restic was killed (unverified for ssh). What restic itself wrote is read long before this.
         let giveUp = Task {
             try await Task.sleep(for: .seconds(5))
             out.stop()
@@ -202,7 +211,12 @@ struct ResticRunner: Sendable {
             Self.logger.error("restic \(name, privacy: .public) could not start: \(reason, privacy: .private)")
         default:
             let outcome = String(describing: result.outcome)
-            Self.logger.error("restic \(name, privacy: .public) ended with \(outcome, privacy: .public): \(result.errorText, privacy: .private)")
+            Self.logger.error("restic \(name, privacy: .public) ended with \(outcome, privacy: .public)")
+        }
+        // Whatever the outcome, and line by line: a long message loses its end,
+        // where restic gives the reason it stopped (seen on macOS 27.3).
+        for line in result.errorText.split(separator: "\n") {
+            Self.logger.error("restic \(name, privacy: .public): \(line, privacy: .private)")
         }
         for error in result.errors {
             Self.logger.error("restic \(name, privacy: .public) could not read \(error.item, privacy: .private): \(error.message, privacy: .private)")

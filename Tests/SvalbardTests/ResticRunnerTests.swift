@@ -228,6 +228,28 @@ struct BundledResticTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func anUnreadableFolderIsNamedOnce() async throws {
+        try await withRepository { repository, files in
+            let closed = files.appending(path: "closed")
+            try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
+            let result = await runner.run(backup(files), in: repository)
+            #expect(result.outcome == .someFilesUnreadable)
+            #expect(result.errors.map(\.item) == [closed.path])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aMissingSourceIsNamedInTheErrorText() async throws {
+        try await withRepository { repository, files in
+            var command = backup(files)
+            command.arguments.append(files.path + "-gone")
+            let result = await runner.run(command, in: repository)
+            #expect(result.outcome == .someFilesUnreadable)
+            #expect(result.errorText.contains(files.path + "-gone"))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aMissingRepositoryIsNotCreated() async throws {
         try await withFolder { folder in
             let repository = ResticRepository(location: folder.appending(path: "none").path, password: "disposable")

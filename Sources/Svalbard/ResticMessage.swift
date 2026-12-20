@@ -10,8 +10,9 @@ enum ResticMessage: Equatable, Sendable {
     /// Why restic is about to exit with an error.
     case exitError(code: Int32, message: String)
 
-    /// `nil` for anything else. Other commands reuse `summary` and `error` for
-    /// messages with other fields, so those are read for a backup only.
+    /// `nil` for anything else. `check` has a `summary` and an `error` with other
+    /// fields, so a backup's messages are read for a backup only:
+    /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L387-L415
     init?(line: Data, from command: ResticCommand) {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -44,7 +45,8 @@ enum ResticMessage: Equatable, Sendable {
     }
 }
 
-/// How far a backup is. restic leaves out a field that is zero.
+/// How far a backup is. restic may leave out a field that is zero:
+/// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L234
 struct BackupStatus: Decodable, Equatable, Sendable {
     var percentDone: Double?
     var totalFiles: UInt64?
@@ -62,7 +64,8 @@ struct BackupError: Equatable, Sendable {
 }
 
 struct BackupSummary: Decodable, Equatable, Sendable {
-    /// `nil` when restic made no snapshot.
+    /// `nil` when restic made no snapshot:
+    /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L375-L376
     var snapshotId: String?
     var totalFilesProcessed: UInt64?
     var totalBytesProcessed: UInt64?

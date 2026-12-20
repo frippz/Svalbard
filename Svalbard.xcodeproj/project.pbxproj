@@ -302,7 +302,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\nif ! echo \"$RESTIC_SHA256  $SCRIPT_INPUT_FILE_0\" | /usr/bin/shasum -a 256 -c --status -; then\n  echo \"error: restic $RESTIC_VERSION is missing or does not match Config/Restic.xcconfig. Run scripts/fetch-restic, then build again.\" >&2\n  exit 1\nfi\n# Xcode leaves out the hardened runtime when it signs ad hoc. The copy phase signs\n# restic again with the app's identity and keeps this flag. codesign writes a file\n# beside the one it signs, which the script sandbox allows only in a temporary folder.\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT\ncp \"$SCRIPT_INPUT_FILE_0\" \"$work/restic\"\n/usr/bin/codesign --force --sign - --options runtime \"$work/restic\"\ncp -f \"$work/restic\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+			shellScript = "set -e\nif ! echo \"$RESTIC_SHA256  $SCRIPT_INPUT_FILE_0\" | /usr/bin/shasum -a 256 -c --status -; then\n  echo \"error: restic $RESTIC_VERSION is missing or does not match Config/Restic.xcconfig. Run scripts/fetch-restic, then build again.\" >&2\n  exit 1\nfi\n# Seen with Xcode 27.3: it leaves out the hardened runtime when it signs ad hoc\n# (\"Disabling hardened runtime with ad-hoc codesigning\" in the build log). The copy\n# phase signs restic again with the app's identity and keeps this flag. Signed in a\n# temporary folder, because the script sandbox refused the .cstemp file that codesign\n# writes beside its target.\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT\ncp \"$SCRIPT_INPUT_FILE_0\" \"$work/restic\"\n/usr/bin/codesign --force --sign - --options runtime \"$work/restic\"\ncp -f \"$work/restic\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
