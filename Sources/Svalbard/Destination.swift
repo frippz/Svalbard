@@ -25,7 +25,7 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
             if Self.isOnVolume(path) { return .onVolume }
         case .s3(let region, let bucket, _):
             if region.wholeMatch(of: #/[a-z]{2}(-[a-z]+)+-[0-9]+/#) == nil { return .noRegion }
-            if bucket.isEmpty || bucket.contains("/") { return .noBucket }
+            if !Self.isBucketName(bucket) { return .noBucket }
         }
         return nil
     }
@@ -41,6 +41,28 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
             let parts = [bucket] + path.split(separator: "/").map(String.init) + [name]
             return "s3:s3.\(region).amazonaws.com/" + parts.joined(separator: "/")
         }
+    }
+
+    /// What restic needs besides the location. restic creates a missing
+    /// bucket in the client's region
+    /// (https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/s3/s3.go#L228-L231),
+    /// which `s3.region` sets
+    /// (https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/s3/s3.go#L69-L74),
+    /// so the bucket is made in the destination's region.
+    var resticOptions: [String] {
+        switch kind {
+        case .folder: []
+        case .s3(let region, _, _): ["-o", "s3.region=\(region)"]
+        }
+    }
+
+    /// S3's naming rules for a general purpose bucket, which matter since
+    /// restic creates a missing one:
+    /// https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html
+    /// Its reserved prefixes and suffixes are left to S3's own answer.
+    static func isBucketName(_ name: String) -> Bool {
+        guard name.wholeMatch(of: #/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/#) != nil, !name.contains("..") else { return false }
+        return name.wholeMatch(of: #/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/#) == nil
     }
 
     /// Volumes under /Volumes can vanish and leave an empty mount point that
@@ -86,7 +108,8 @@ enum DestinationError: Error, Equatable, LocalizedError {
         case .onVolume:
             "Svalbard cannot back up to external disks or network shares yet. Choose a folder on this Mac's disk."
         case .noRegion: "Enter the bucket's AWS region, such as eu-north-1."
-        case .noBucket: "Enter the bucket's name, without slashes."
+        case .noBucket:
+            "Enter a bucket name of 3 to 63 lowercase letters, digits, hyphens and dots that starts and ends with a letter or digit, has no two dots in a row and is not an IP address."
         case .missingFolder:
             "The destination's folder does not exist. Create it, or choose another destination."
         }
