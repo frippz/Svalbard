@@ -77,6 +77,8 @@ struct OperationRetryTests {
             restic could not start: \(ResticOperation.secretsUnreadable)
             Check the S3 access key in Settings and the encryption password.
             """)
+        operation.lastError = .init(ResticResult(outcome: .failed(.exit(1)), errorText: String(repeating: "x", count: 150)))
+        #expect(operation.problem?.detail.contains("\n" + String(repeating: "x", count: 119) + "…\n") == true)
         operation.lastError = .init(ResticResult(outcome: .failed(.signal(SIGKILL))))
         #expect(operation.problem?.detail.contains("\nrestic was ended by signal 9.\n") == true)
     }

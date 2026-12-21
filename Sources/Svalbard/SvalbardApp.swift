@@ -89,21 +89,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake),
             name: NSWorkspace.didWakeNotification, object: nil)
-        #if DEBUG
-        if showsSample { status = .sample }
-        #endif
-        Self.startOperations = { [unowned self] in
-            // Not in an instance that is ending, which could otherwise stop
-            // the restic of the instance that replaces it.
-            guard !showsSample, !terminating else { return }
-            Task { await operations.start() }
-        }
     }
 
     /// Called by MenuBarGlyph once `Launch.start()` has let this instance
-    /// stay, so two instances never run operations at once.
-    @MainActor static var startOperations: () -> Void = {}
+    /// stay, so two instances never run operations at once. Not in an
+    /// instance that is ending, which could otherwise stop the restic of the
+    /// instance that replaces it.
+    func startOperations() {
+        guard !showsSample, !terminating else { return }
+        Task { await operations.start() }
+    }
+
+    /// The one instance, which SwiftUI makes before any view; views cannot
+    /// reach it otherwise.
+    @ObservationIgnored private(set) static weak var shared: AppDelegate?
     @ObservationIgnored private var terminating = false
+
+    override init() {
+        super.init()
+        #if DEBUG
+        if showsSample { status = .sample }
+        #endif
+        Self.shared = self
+    }
 
     /// A retry that fell due during sleep starts now.
     @objc private func didWake(_ notification: Notification) {

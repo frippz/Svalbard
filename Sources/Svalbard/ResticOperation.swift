@@ -116,7 +116,7 @@ extension ResticOperation.Failure {
         func shorten(_ lines: [String], _ more: String) -> [String] {
             lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
         }
-        let files = unreadable.map { "\($0.item): \($0.message)" }
+        let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
         var text = errorText.split(separator: "\n").map(String.init)
         // Otherwise nothing would say what failed.
         if text.isEmpty, case .failed(let failure) = outcome {
@@ -127,6 +127,11 @@ extension ResticOperation.Failure {
             }
             text = [line]
         }
-        return (shorten(files, "items") + shorten(text, "lines")).joined(separator: "\n")
+        return (shorten(files, "items") + shorten(text.map(Self.short), "lines")).joined(separator: "\n")
+    }
+
+    /// A menu does not wrap a line, and restic's can be long.
+    private static func short(_ line: String) -> String {
+        line.count <= 120 ? line : line.prefix(119) + "…"
     }
 }

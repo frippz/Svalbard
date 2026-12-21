@@ -27,7 +27,11 @@ struct MenuBarMenu: View {
                 }
                 .labelStyle(.titleAndIcon)
             }
-            Text(problem.detail)
+            // A row per line, since a menu shows a line break as a space
+            // (seen on macOS 27.3; unverified as a guarantee).
+            ForEach(problem.detail.split(separator: "\n").enumerated(), id: \.offset) { _, line in
+                Text(line)
+            }
             Button(problem.action) {}.disabled(true)
             Divider()
         }
@@ -82,7 +86,7 @@ struct MenuBarGlyph: View {
             .task {
                 AppDelegate.openMainWindow = { openWindow(id: SvalbardApp.mainWindowID) }
                 let opening = await Launch.start()
-                AppDelegate.startOperations()
+                AppDelegate.shared?.startOperations()
                 switch opening {
                 case .mainWindow:
                     openWindow(id: SvalbardApp.mainWindowID)
