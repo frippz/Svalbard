@@ -227,8 +227,8 @@ actor OperationRunner {
                 title: "Saved Operation Can’t Be Read",
                 // Short lines, since a menu does not wrap them.
                 detail: """
-                    Svalbard can’t tell what \($0.lastPathComponent) asked for,
-                    so it was not finished. No backup was changed.
+                    Svalbard can’t tell what \($0.lastPathComponent) asked for.
+                    It was not finished, and no backup was changed.
                     The file is kept in \(($0.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath).
                     """,
                 action: "Show Details")

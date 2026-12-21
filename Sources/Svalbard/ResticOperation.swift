@@ -130,8 +130,10 @@ extension ResticOperation.Failure {
         return (shorten(files, "items") + shorten(text.map(Self.short), "lines")).joined(separator: "\n")
     }
 
-    /// A menu does not wrap a line, and restic's can be long.
+    /// A menu does not wrap a line, and restic's can be long. Cut in the
+    /// middle, since restic gives the reason last, often after a long path.
+    /// The log keeps the whole line.
     private static func short(_ line: String) -> String {
-        line.count <= 120 ? line : line.prefix(119) + "…"
+        line.count <= 120 ? line : line.prefix(40) + "…" + line.suffix(79)
     }
 }

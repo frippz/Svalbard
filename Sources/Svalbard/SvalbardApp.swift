@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The one instance, which SwiftUI makes before any view; views cannot
     /// reach it otherwise.
-    @ObservationIgnored private(set) static weak var shared: AppDelegate?
+    private(set) static weak var shared: AppDelegate?
     @ObservationIgnored private var terminating = false
 
     override init() {
