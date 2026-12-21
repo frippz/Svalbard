@@ -228,22 +228,25 @@ struct ResticRunner: Sendable {
         }
     }
 
-    /// The text's lines, cut into pieces of at most 800 bytes between
-    /// characters, because the log cuts off a message at about 1,000 bytes and
-    /// restic often gives the reason last (seen on macOS 27.3; unverified as a
-    /// guarantee).
+    /// The text's lines, cut into pieces of at most 800 bytes, because the log
+    /// cuts off a message at about 1,000 bytes and restic often gives the
+    /// reason last (seen on macOS 27.3; unverified as a guarantee). Cut between
+    /// Unicode scalars, as one character can be longer than a piece.
     static func logPieces(of text: String) -> [String] {
         var pieces: [String] = []
         for line in text.split(separator: "\n") {
-            var piece = ""
-            for character in line {
-                if piece.utf8.count + character.utf8.count > 800 {
-                    pieces.append(piece)
-                    piece = ""
+            var piece = String.UnicodeScalarView(), bytes = 0
+            for scalar in line.unicodeScalars {
+                let size = String(scalar).utf8.count
+                if bytes + size > 800 {
+                    pieces.append(String(piece))
+                    piece = String.UnicodeScalarView()
+                    bytes = 0
                 }
-                piece.append(character)
+                piece.append(scalar)
+                bytes += size
             }
-            pieces.append(piece)
+            pieces.append(String(piece))
         }
         return pieces
     }

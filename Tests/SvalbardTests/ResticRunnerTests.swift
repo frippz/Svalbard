@@ -168,10 +168,15 @@ struct ResticRunnerStubTests {
         }
     }
 
-    @Test func longLogTextIsCutBetweenCharacters() {
+    @Test func longLogTextIsCutBetweenUnicodeScalars() {
         let line = String(repeating: "a", count: 799) + "å slut"
         let pieces = ResticRunner.logPieces(of: "first\n" + line)
         #expect(pieces == ["first", String(repeating: "a", count: 799), "å slut"])
+
+        // One character of 1,201 bytes: a letter with 600 combining accents.
+        let accented = "a" + String(repeating: "\u{301}", count: 600)
+        let sizes = ResticRunner.logPieces(of: accented).map(\.utf8.count)
+        #expect(sizes == [799, 402])
     }
 
     @Test func aPrintedRepositoryHidesItsPassword() {
