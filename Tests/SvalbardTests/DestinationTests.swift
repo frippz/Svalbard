@@ -28,7 +28,7 @@ struct DestinationTests {
         #expect(Destination(id: UUID(), name: "Somewhere", kind: kind).problem == expected)
     }
 
-    @Test func everyListedRegionIsAValidDestinationOnce() {
+    @Test func theRegionListHasEachValidCodeOnce() {
         let codes = S3Region.areas.flatMap(\.regions).map(\.code)
         #expect(codes.count == 35)
         #expect(Set(codes).count == codes.count)

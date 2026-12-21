@@ -1,5 +1,6 @@
 /// The AWS regions an S3 destination offers, by area, so nobody needs to know
-/// region codes. The list is AWS's standard partition, as botocore lists it:
+/// region codes. The list is AWS's standard partition, as botocore lists it,
+/// with names shortened to the place:
 /// https://github.com/boto/botocore/blob/0f8f35140017785e798d29cec25c61ba30a41ba7/botocore/data/endpoints.json#L22-L131
 /// China and GovCloud are other partitions, with their own accounts, and
 /// China its own endpoints, which `Destination.repositoryLocation` does not
@@ -28,13 +29,13 @@ struct S3Region: Identifiable {
             S3Region(code: "eu-central-2", name: "Zurich"),
         ]),
         Area(name: "North America", regions: [
-            S3Region(code: "ca-west-1", name: "Canada West (Calgary)"),
-            S3Region(code: "ca-central-1", name: "Canada (Central)"),
-            S3Region(code: "mx-central-1", name: "Mexico (Central)"),
-            S3Region(code: "us-east-1", name: "US East (N. Virginia)"),
-            S3Region(code: "us-east-2", name: "US East (Ohio)"),
-            S3Region(code: "us-west-1", name: "US West (N. California)"),
-            S3Region(code: "us-west-2", name: "US West (Oregon)"),
+            S3Region(code: "ca-west-1", name: "Calgary"),
+            S3Region(code: "ca-central-1", name: "Canada Central"),
+            S3Region(code: "mx-central-1", name: "Mexico Central"),
+            S3Region(code: "us-west-1", name: "N. California"),
+            S3Region(code: "us-east-1", name: "N. Virginia"),
+            S3Region(code: "us-east-2", name: "Ohio"),
+            S3Region(code: "us-west-2", name: "Oregon"),
         ]),
         Area(name: "South America", regions: [
             S3Region(code: "sa-west-1", name: "Chile"),
@@ -58,7 +59,7 @@ struct S3Region: Identifiable {
         ]),
         Area(name: "Middle East", regions: [
             S3Region(code: "me-south-1", name: "Bahrain"),
-            S3Region(code: "il-central-1", name: "Israel (Tel Aviv)"),
+            S3Region(code: "il-central-1", name: "Tel Aviv"),
             S3Region(code: "me-central-1", name: "UAE"),
         ]),
         Area(name: "Africa", regions: [
