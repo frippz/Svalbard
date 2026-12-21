@@ -1,7 +1,7 @@
 import Foundation
 import OSLog
 
-struct ResticCommand: Equatable, Sendable {
+struct ResticCommand: Codable, Equatable, Sendable {
     /// restic's name for it, such as `backup`.
     var name: String
     /// What follows the name. Never a secret: other processes can read it.
@@ -87,14 +87,18 @@ struct ResticRunner: Sendable {
 
     /// Returns when restic has ended. Cancelling the task stops restic.
     ///
-    /// - Parameter onMessage: called with each message as it arrives, from two
-    ///   tasks at once: one reads stdout and the other stderr.
+    /// - Parameters:
+    ///   - onStart: awaited as soon as restic has started, unless it has
+    ///     already ended, so the caller can save which process it is.
+    ///   - onMessage: called with each message as it arrives, from two
+    ///     tasks at once: one reads stdout and the other stderr.
     func run(
         _ command: ResticCommand,
         in repository: ResticRepository,
+        onStart: @Sendable (ResticProcess) async -> Void = { _ in },
         onMessage: @escaping @Sendable (ResticMessage) -> Void = { _ in }
     ) async -> ResticResult {
-        let result = await start(command, in: repository, onMessage: onMessage)
+        let result = await start(command, in: repository, onStart: onStart, onMessage: onMessage)
         log(result, of: command)
         return result
     }
@@ -102,6 +106,7 @@ struct ResticRunner: Sendable {
     private func start(
         _ command: ResticCommand,
         in repository: ResticRepository,
+        onStart: @Sendable (ResticProcess) async -> Void,
         onMessage: @escaping @Sendable (ResticMessage) -> Void
     ) async -> ResticResult {
         if Task.isCancelled { return ResticResult(outcome: .cancelled) }
@@ -125,6 +130,10 @@ struct ResticRunner: Sendable {
         // Both are read all the time, so a full pipe never makes restic wait.
         // Tasks of their own, so cancelling this one does not stop them.
         let out = PipeReader(stdout), err = PipeReader(stderr)
+        // After the readers, which keep the pipes from filling meanwhile.
+        if let started = ResticProcess.running(process.processIdentifier) {
+            await onStart(started.process)
+        }
         let reading = Task {
             var summary: BackupSummary?
             for await line in out.lines {

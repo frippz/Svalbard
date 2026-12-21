@@ -81,7 +81,9 @@ struct MenuBarGlyph: View {
             // is the one view that is there from launch.
             .task {
                 AppDelegate.openMainWindow = { openWindow(id: SvalbardApp.mainWindowID) }
-                switch await Launch.start() {
+                let opening = await Launch.start()
+                AppDelegate.startOperations()
+                switch opening {
                 case .mainWindow:
                     openWindow(id: SvalbardApp.mainWindowID)
                 case .settings:

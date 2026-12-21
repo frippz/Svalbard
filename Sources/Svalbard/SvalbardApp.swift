@@ -6,14 +6,6 @@ struct SvalbardApp: App {
 
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
-    /// Debug builds can fill in the menu bar extra, to look at and test it.
-    private let status: MenuBarStatus = {
-        #if DEBUG
-        if CommandLine.arguments.contains("--sample-menu-bar-status") { return .sample }
-        #endif
-        return MenuBarStatus()
-    }()
-
     var body: some Scene {
         // One window: a backup app has one state to show, so a second window
         // would only repeat the first.
@@ -44,14 +36,33 @@ struct SvalbardApp: App {
         // Always inserted: without its menu bar extra, the app would keep
         // running with no window and no sign of it.
         MenuBarExtra(isInserted: .constant(true)) {
-            MenuBarMenu(status: status)
+            MenuBarMenu(status: delegate.status)
         } label: {
-            MenuBarGlyph(status: status)
+            MenuBarGlyph(status: delegate.status)
         }
     }
 }
 
+@MainActor @Observable
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private(set) var status = MenuBarStatus()
+
+    /// Debug builds can fill in the menu bar extra, to look at and test it.
+    @ObservationIgnored private let showsSample: Bool = {
+        #if DEBUG
+        CommandLine.arguments.contains("--sample-menu-bar-status")
+        #else
+        false
+        #endif
+    }()
+
+    /// Nothing creates an operation yet: backup sets come with #51 and #54.
+    @ObservationIgnored private lazy var operations = OperationRunner(
+        store: .app,
+        repositories: { _ in throw NoBackupSets() },
+        onProblems: { [weak self] problems in Task { @MainActor in self?.status.problems = problems } })
+    private struct NoBackupSets: Error {}
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before the app shows in the Dock; a window brings it there.
         if Launch.isByLaunchd { NSApp.setActivationPolicy(.accessory) }
@@ -75,6 +86,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowWillClose),
             name: NSWindow.willCloseNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(didWake),
+            name: NSWorkspace.didWakeNotification, object: nil)
+        #if DEBUG
+        if showsSample { status = .sample }
+        #endif
+        Self.startOperations = { [unowned self] in
+            // Not in an instance that is ending, which could otherwise stop
+            // the restic of the instance that replaces it.
+            guard !showsSample, !terminating else { return }
+            Task { await operations.start() }
+        }
+    }
+
+    /// Called by MenuBarGlyph once `Launch.start()` has let this instance
+    /// stay, so two instances never run operations at once.
+    @MainActor static var startOperations: () -> Void = {}
+    @ObservationIgnored private var terminating = false
+
+    /// A retry that fell due during sleep starts now.
+    @objc private func didWake(_ notification: Notification) {
+        Task { await operations.startDue() }
+    }
+
+    /// Stops restic before the app ends, leaving each operation to go on at
+    /// the next launch: docs/backup-runner.md#sleep-wake-and-quit.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        terminating = true
+        Task {
+            await operations.stop()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     @objc private func windowWillClose(_ notification: Notification) {

@@ -7,8 +7,12 @@ survives sleep and long waits, and when it calls a run a success.
 [bundles restic](#the-bundled-restic), and `ResticRunner` starts one restic
 process with the environment in [Reaching restic](#credentials), except the
 feature flag of an archive restore, reads its output, reports its
-[exit code](#a-backup-run) and cancels it. Nothing in the app calls it yet, and
-everything else here is planned. The design assumes restic 0.20.0, the
+[exit code](#a-backup-run) and cancels it. `OperationRunner` saves operations
+and runs them as [Shape](#shape) says, one restic process per repository at a
+time; it retries a failed run after 5, 15 and 60 minutes and then ends the
+operation failed, and shows a failed or incomplete one in the menu bar. It
+retries exit 11 like any failure and confirms no snapshot. Nothing in the app
+creates an operation yet, and everything else here is planned. The design assumes restic 0.20.0, the
 engine [ADR 0002](adr/0002-restic-engine.md) chose.
 The runner lives in the app itself, which `launchd` starts, as
 [ADR 0005](adr/0005-launch-agent.md) decides.

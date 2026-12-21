@@ -37,3 +37,13 @@ _Avoid_: thinning
 The most a backup set may store, as an estimated monthly storage cost on S3
 or a size elsewhere.
 _Avoid_: cap, quota
+
+**Operation**:
+One thing Svalbard must finish against one repository, such as a backup, a
+restore, a check or a removal of old snapshots. It is saved to disk before it
+starts, and may take several runs.
+_Avoid_: job, task
+
+**Run**:
+One restic process working on an operation.
+_Avoid_: attempt, execution
