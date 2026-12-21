@@ -43,8 +43,12 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// What restic needs besides the location. A missing bucket is created
-    /// in the destination's region, whatever restic infers from the endpoint.
+    /// What restic needs besides the location. restic creates a missing
+    /// bucket in the client's region
+    /// (https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/s3/s3.go#L228-L231),
+    /// which `s3.region` sets
+    /// (https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/s3/s3.go#L69-L74),
+    /// so the bucket is made in the destination's region.
     var resticOptions: [String] {
         switch kind {
         case .folder: []
