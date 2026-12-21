@@ -48,10 +48,27 @@ struct JSONFileStore<Item: Codable & Identifiable<UUID>>: Sendable {
 typealias OperationStore = JSONFileStore<ResticOperation>
 typealias BackupSetStore = JSONFileStore<BackupSet>
 
+/// Where the app keeps its files.
+enum AppData {
+    /// Svalbard's own folder in Application Support. Debug builds take another
+    /// with `--data-folder <path>`, so UI tests and looking at the app never
+    /// touch the developer's own backup plans.
+    static let folder: URL = testFolder ?? .applicationSupportDirectory.appending(path: "Svalbard")
+
+    static let testFolder: URL? = {
+        #if DEBUG
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--data-folder"), arguments.indices.contains(index + 1) {
+            return URL(filePath: arguments[index + 1])
+        }
+        #endif
+        return nil
+    }()
+}
+
 extension JSONFileStore {
-    /// Svalbard's own folder in Application Support.
     fileprivate static func app(_ name: String) -> Self {
-        Self(folder: .applicationSupportDirectory.appending(path: "Svalbard/\(name)"))
+        Self(folder: AppData.folder.appending(path: name))
     }
 }
 
@@ -61,4 +78,12 @@ extension OperationStore {
 
 extension BackupSetStore {
     static var app: Self { app("Backup Sets") }
+}
+
+extension BackupPlanStore {
+    static var app: Self { app("Backup Plans") }
+}
+
+extension DestinationStore {
+    static var app: Self { app("Destinations") }
 }

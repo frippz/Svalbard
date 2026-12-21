@@ -6,8 +6,8 @@ import Synchronization
 /// docs/adr/0003-backup-sets.md. It never holds a secret.
 struct BackupSet: Codable, Equatable, Sendable, Identifiable {
     let id: UUID
-    /// The backup plan's folders.
-    var folders: [String]
+    let planID: UUID
+    let destinationID: UUID
     /// Where the repository is, as restic writes it.
     let repository: String
     /// The ID restic gave the repository, which tells it apart wherever it
@@ -18,6 +18,9 @@ struct BackupSet: Codable, Equatable, Sendable, Identifiable {
 /// Why a backup set was not created. No case carries a secret.
 enum BackupSetError: Error, Equatable, LocalizedError {
     case unsupportedLocation
+    case destination(DestinationError)
+    case noFolders
+    case alreadyExists
     case noS3AccessKey
     case passwordNeeded
     case passwordTooShort
@@ -33,6 +36,12 @@ enum BackupSetError: Error, Equatable, LocalizedError {
         switch self {
         case .unsupportedLocation:
             "Svalbard can back up only to a local folder or to Amazon S3. Choose another destination."
+        case .destination(let problem):
+            problem.errorDescription
+        case .noFolders:
+            "Add a folder to the backup plan first."
+        case .alreadyExists:
+            "The backup plan already backs up to this destination."
         case .noS3AccessKey:
             "No Amazon S3 access key is saved. Add one in Settings."
         case .passwordNeeded:
@@ -79,18 +88,37 @@ struct BackupSets: Sendable {
     /// backup set. Svalbard runs init only here: docs/backup-runner.md#a-backup-run.
     /// Runs at once, not as a saved operation, since the user waits for it.
     ///
-    /// - Parameter newPassword: only when no password is saved yet.
-    func create(folders: [String], at repository: String, newPassword: NewPassword?) async throws -> BackupSet {
+    /// The repository is a new folder of its own in the destination, so no
+    /// two backup sets share one.
+    ///
+    /// - Parameters:
+    ///   - newPassword: only when no password is saved yet.
+    ///   - id: the new backup set's ID; tests choose it to reach a repository
+    ///     that already exists.
+    func create(plan: BackupPlan, destination: Destination, newPassword: NewPassword?, id: UUID = UUID()) async throws -> BackupSet {
         do {
-            return try await makeBackupSet(folders: folders, at: repository, newPassword: newPassword)
+            return try await makeBackupSet(plan: plan, destination: destination, newPassword: newPassword, id: id)
         } catch {
-            Self.logger.error("Backup set at \(repository, privacy: .private) not created: \(error.localizedDescription, privacy: .private)")
+            Self.logger.error("Backup set of plan \(plan.id, privacy: .public) at destination \(destination.id, privacy: .public) not created: \(error.localizedDescription, privacy: .private)")
             throw error
         }
     }
 
-    private func makeBackupSet(folders: [String], at location: String, newPassword: NewPassword?) async throws -> BackupSet {
+    private func makeBackupSet(plan: BackupPlan, destination: Destination, newPassword: NewPassword?, id: UUID) async throws -> BackupSet {
         // Everything is checked before anything is saved or restic runs.
+        guard !plan.folders.isEmpty else { throw BackupSetError.noFolders }
+        if let problem = destination.problem { throw BackupSetError.destination(problem) }
+        if case .folder(let path) = destination.kind {
+            // restic would create a missing folder, which the user did not choose.
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else {
+                throw BackupSetError.destination(.missingFolder)
+            }
+        }
+        if store.loadAll().items.contains(where: { $0.planID == plan.id && $0.destinationID == destination.id }) {
+            throw BackupSetError.alreadyExists
+        }
+        let location = destination.repositoryLocation(named: Self.repositoryName(plan: plan, backupSet: id))
         guard Self.isLocal(location) || Self.isS3(location) else { throw BackupSetError.unsupportedLocation }
         var repository = try await open(location, newPassword: newPassword)
 
@@ -102,27 +130,42 @@ struct BackupSets: Sendable {
             repository.password = newPassword.password
         }
 
-        let id = Mutex<String?>(nil)
+        let reportedID = Mutex<String?>(nil)
         // A new repository has nothing to cache, so the user's own restic
         // cache is left alone.
         let result = await restic.run(ResticCommand(name: "init", arguments: ["--no-cache"]), in: repository) { message in
-            if case .initialized(let repositoryID) = message { id.withLock { $0 = repositoryID } }
+            if case .initialized(let repositoryID) = message { reportedID.withLock { $0 = repositoryID } }
         }
         guard result.outcome == .finished else {
             let reason = result.errorText.isEmpty ? "restic ended with \(result.outcome)." : result.errorText
             throw BackupSetError.initFailed(reason: reason)
         }
         // Without its ID the repository can never be told apart from another.
-        guard let repositoryID = id.withLock({ $0 }) else {
+        guard let repositoryID = reportedID.withLock({ $0 }) else {
             throw BackupSetError.notSaved(repository: location, reason: "restic did not report the repository's ID.")
         }
 
-        let backupSet = BackupSet(id: UUID(), folders: folders, repository: location, repositoryID: repositoryID)
+        let backupSet = BackupSet(id: id, planID: plan.id, destinationID: destination.id, repository: location, repositoryID: repositoryID)
         do { try store.save(backupSet) } catch {
             throw BackupSetError.notSaved(repository: location, reason: error.localizedDescription)
         }
         Self.logger.notice("Backup set \(backupSet.id, privacy: .public) created with repository \(repositoryID, privacy: .public) at \(location, privacy: .private)")
         return backupSet
+    }
+
+    /// The plan's name, made safe for a folder or an S3 key, and the start of
+    /// the backup set's ID, so the name tells the user whose it is and never
+    /// repeats.
+    static func repositoryName(plan: BackupPlan, backupSet: UUID) -> String {
+        var name = ""
+        for character in plan.name {
+            let safe = character.isLetter || character.isNumber || character == "_"
+            if safe { name.append(character) } else if !name.isEmpty, name.last != "-" { name.append("-") }
+        }
+        name = String(name.prefix(40))
+        while name.last == "-" { name.removeLast() }
+        let suffix = backupSet.uuidString.prefix(8).lowercased()
+        return name.isEmpty ? "backup-\(suffix)" : "\(name)-\(suffix)"
     }
 
     /// The repository with its secrets, read from the Keychain for each run:
