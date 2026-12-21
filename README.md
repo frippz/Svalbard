@@ -4,13 +4,14 @@ A native macOS backup application, planned as a simpler alternative to Arq
 Backup. It is not affiliated with Arq Backup or the Svalbard Global Seed
 Vault.
 
-**Status:** an app shell. It has a main window with empty views and a menu
-bar extra that says no backups are set up. Settings can store an Amazon S3
+**Status:** an app shell. Its main window creates backup plans, destinations
+(a folder on this Mac or an Amazon S3 bucket) and backup sets, each with its
+own encrypted [restic](docs/adr/0002-restic-engine.md) repository and one
+encryption password kept in the Keychain. Settings can store an Amazon S3
 access key in the Keychain and make Svalbard start at login. The app contains
-[restic](docs/adr/0002-restic-engine.md) and code that runs it, resumes or
-retries saved operations, and creates a backup set's repository with an
-encryption password kept in the Keychain. Nothing in the app calls that code
-yet: nothing backs up, and nothing uses the key. Technical feasibility
+code that runs restic and resumes or retries saved operations, but nothing
+creates an operation yet: nothing backs up, and the menu bar extra says no
+backups are set up. Technical feasibility
 research is tracked in the [feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
 what Svalbard is meant to become is in the [product scope](docs/scope.md).
 

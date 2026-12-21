@@ -18,7 +18,13 @@ actor KeychainEncryptionPasswordStore: EncryptionPasswordStore {
 
     private let item: KeychainItem
 
-    init(service: String = "se.frodlund.Svalbard.encryption-password") {
+    /// With `--data-folder`, a password of its own, so a test value never
+    /// becomes the developer's password, which the app never replaces.
+    static let appService = AppData.testFolder == nil
+        ? "se.frodlund.Svalbard.encryption-password"
+        : "se.frodlund.Svalbard.encryption-password.test"
+
+    init(service: String = appService) {
         item = KeychainItem(service: service)
     }
 

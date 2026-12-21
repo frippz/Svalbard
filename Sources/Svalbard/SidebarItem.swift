@@ -37,9 +37,9 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     var emptyDescription: String {
         switch self {
         case .backupPlans:
-            "What Svalbard backs up, and when, will appear here. Creating plans is not available yet."
+            "A backup plan is the folders Svalbard backs up. Add one, then choose the destinations to back it up to."
         case .destinations:
-            "Where your backups are stored will appear here. Adding destinations is not available yet, but you can save an Amazon S3 access key in Settings."
+            "A destination is where backups are stored: a folder on this Mac, or an Amazon S3 bucket. An S3 bucket also needs the access key saved in Settings."
         case .activity:
             "Backups, checks and anything that failed will appear here. Svalbard does not back up anything yet."
         case .restores:

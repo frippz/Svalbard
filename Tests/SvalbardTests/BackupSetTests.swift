@@ -39,6 +39,8 @@ private struct Setup {
     let folder: URL
     let passwords: FakePasswords
     let sets: BackupSets
+    let plan = BackupPlan(id: UUID(), name: "Documents", folders: ["/Users/me/Documents"])
+    let destination: Destination
 
     init(folder: URL, savedPassword: String? = nil, s3Key: S3AccessKey? = nil, keychainError: (any Error)? = nil, restic: ResticRunner = ResticRunner()) {
         self.folder = folder
@@ -46,14 +48,23 @@ private struct Setup {
         sets = BackupSets(
             store: BackupSetStore(folder: folder.appending(path: "sets")),
             passwords: passwords, s3AccessKeys: FakeKeys(s3Key), restic: restic)
+        let disk = folder.appending(path: "destination")
+        try? FileManager.default.createDirectory(at: disk, withIntermediateDirectories: true)
+        destination = Destination(id: UUID(), name: "Disk", kind: .folder(path: disk.path))
     }
 
-    var repository: String { folder.appending(path: "repository").path }
+    var destinationFolder: URL { folder.appending(path: "destination") }
     var savedSets: [BackupSet] { sets.store.loadAll().items }
-    var repositoryExists: Bool { FileManager.default.fileExists(atPath: repository) }
+    var destinationIsEmpty: Bool {
+        (try? FileManager.default.contentsOfDirectory(atPath: destinationFolder.path).isEmpty) ?? true
+    }
+
+    func create(_ plan: BackupPlan? = nil, at destination: Destination? = nil, newPassword: BackupSets.NewPassword?, id: UUID = UUID()) async throws -> BackupSet {
+        try await sets.create(plan: plan ?? self.plan, destination: destination ?? self.destination, newPassword: newPassword, id: id)
+    }
 
     /// restic itself, not Svalbard, reads the repository's ID.
-    func configID(password: String = password) throws -> String {
+    func configID(of repository: String, password: String = password) throws -> String {
         let process = Process()
         process.executableURL = ResticRunner.bundled
         process.arguments = ["cat", "config", "--no-lock", "--no-cache", "--json"]
@@ -80,11 +91,14 @@ struct BackupSetCreationTests {
     func theFirstBackupSetSavesThePasswordAndTheRepositoryID() async throws {
         try await withFolder { folder in
             let setup = Setup(folder: folder)
-            let made = try await setup.sets.create(folders: ["/Users/me/Documents"], at: setup.repository, newPassword: newPassword)
+            let id = UUID()
+            let made = try await setup.create(newPassword: newPassword, id: id)
 
-            #expect(made.repositoryID == (try setup.configID()))
-            #expect(made.folders == ["/Users/me/Documents"])
-            #expect(made.repository == setup.repository)
+            let expected = setup.destinationFolder.appending(path: "Documents-\(id.uuidString.prefix(8).lowercased())").path
+            #expect(made.repository == expected)
+            #expect(made.repositoryID == (try setup.configID(of: expected)))
+            #expect(made.planID == setup.plan.id)
+            #expect(made.destinationID == setup.destination.id)
             #expect(setup.savedSets == [made])
             #expect(await setup.passwords.saved == password)
             let file = try String(contentsOf: setup.sets.store.folder.appending(path: "\(made.id.uuidString).json"), encoding: .utf8)
@@ -93,15 +107,38 @@ struct BackupSetCreationTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func eachPlanGetsItsOwnRepositoryAndOnlyOneSetPerDestination() async throws {
+        try await withFolder { folder in
+            let setup = Setup(folder: folder, savedPassword: password)
+            let first = try await setup.create(newPassword: nil)
+            let other = BackupPlan(id: UUID(), name: "Documents", folders: ["/Users/me/Pictures"])
+            let second = try await setup.create(other, newPassword: nil)
+            #expect(first.repository != second.repository)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: setup.destinationFolder.path).count == 2)
+
+            // Refused before restic: it would otherwise make a third folder.
+            await #expect(throws: BackupSetError.alreadyExists) {
+                try await setup.create(newPassword: nil)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: setup.destinationFolder.path).count == 2)
+            #expect(Set(setup.savedSets.map(\.id)) == [first.id, second.id])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func anExistingRepositoryIsNeverOverwritten() async throws {
         try await withFolder { folder in
             let setup = Setup(folder: folder)
-            let first = try await setup.sets.create(folders: ["/a"], at: setup.repository, newPassword: newPassword)
-            let config = URL(filePath: setup.repository).appending(path: "config")
+            let id = UUID()
+            let first = try await setup.create(newPassword: newPassword, id: id)
+            let config = URL(filePath: first.repository).appending(path: "config")
             let before = try Data(contentsOf: config)
 
+            // Another plan of the same name, given the same ID, reaches the
+            // same folder.
+            let twin = BackupPlan(id: UUID(), name: "Documents", folders: ["/b"])
             await #expect {
-                try await setup.sets.create(folders: ["/b"], at: setup.repository, newPassword: nil)
+                try await setup.create(twin, newPassword: nil, id: id)
             } throws: { error in
                 guard case BackupSetError.initFailed(let reason) = error else { return false }
                 return reason.contains("config file already exists") && !reason.contains(password)
@@ -120,10 +157,10 @@ struct BackupSetCreationTests {
         try await withFolder { folder in
             let setup = Setup(folder: folder)
             await #expect(throws: expected) {
-                try await setup.sets.create(folders: ["/a"], at: setup.repository, newPassword: new)
+                try await setup.create(newPassword: new)
             }
             #expect(await setup.passwords.saved == nil)
-            #expect(!setup.repositoryExists)
+            #expect(setup.destinationIsEmpty)
             #expect(setup.savedSets.isEmpty)
         }
     }
@@ -133,32 +170,54 @@ struct BackupSetCreationTests {
         try await withFolder { folder in
             let setup = Setup(folder: folder, savedPassword: password)
             await #expect(throws: BackupSetError.passwordAlreadySaved) {
-                try await setup.sets.create(folders: ["/a"], at: setup.repository, newPassword: .init(password: "another long password", copySaved: true))
+                try await setup.create(newPassword: .init(password: "another long password", copySaved: true))
             }
-            #expect(!setup.repositoryExists)
+            #expect(setup.destinationIsEmpty)
 
-            _ = try await setup.sets.create(folders: ["/a"], at: setup.repository, newPassword: nil)
-            #expect(try setup.configID(password: password).count == 64)
+            let made = try await setup.create(newPassword: nil)
+            #expect(try setup.configID(of: made.repository, password: password).count == 64)
             #expect(await setup.passwords.saved == password)
         }
     }
 
     /// restic that cannot start, so any other error shows it never ran.
     @Test(arguments: [
-        ("s3:s3.eu-north-1.amazonaws.com/bucket/svalbard", BackupSetError.noS3AccessKey),
-        ("relative/folder", .unsupportedLocation),
-        ("sftp:nas:/backups", .unsupportedLocation),
-        ("s3:", .unsupportedLocation),
-        ("s3:bucket", .unsupportedLocation),
-        ("s3:https:///bucket", .unsupportedLocation),
+        (Destination.Kind.s3(region: "eu-north-1", bucket: "bucket", path: "svalbard"), BackupSetError.noS3AccessKey),
+        (.folder(path: "relative/folder"), .destination(.notAbsolute)),
+        (.folder(path: "/Volumes/Backup"), .destination(.onVolume)),
+        (.folder(path: "/does/not/exist"), .destination(.missingFolder)),
+        (.s3(region: "", bucket: "bucket", path: ""), .destination(.noRegion)),
+        (.s3(region: "eu-north-1", bucket: "", path: ""), .destination(.noBucket)),
     ])
-    func unusableLocationsAreRefusedBeforeResticRuns(_ location: String, _ expected: BackupSetError) async throws {
+    func unusableDestinationsAreRefusedBeforeResticRuns(_ kind: Destination.Kind, _ expected: BackupSetError) async throws {
         try await withFolder { folder in
             let setup = Setup(folder: folder, savedPassword: password, restic: ResticRunner(executable: folder.appending(path: "missing")))
             await #expect(throws: expected) {
-                try await setup.sets.create(folders: ["/a"], at: location, newPassword: nil)
+                try await setup.create(at: Destination(id: UUID(), name: "Somewhere", kind: kind), newPassword: nil)
             }
             #expect(setup.savedSets.isEmpty)
+        }
+    }
+
+    @Test func aLinkToVolumesIsRefusedBeforeResticRuns() async throws {
+        try await withFolder { folder in
+            let setup = Setup(folder: folder, savedPassword: password, restic: ResticRunner(executable: folder.appending(path: "missing")))
+            let link = folder.appending(path: "NAS")
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/Volumes")
+            await #expect(throws: BackupSetError.destination(.onVolume)) {
+                try await setup.create(at: Destination(id: UUID(), name: "NAS", kind: .folder(path: link.path)), newPassword: nil)
+            }
+            #expect(setup.savedSets.isEmpty)
+        }
+    }
+
+    @Test func aPlanWithoutFoldersIsRefusedBeforeResticRuns() async throws {
+        try await withFolder { folder in
+            let setup = Setup(folder: folder, savedPassword: password, restic: ResticRunner(executable: folder.appending(path: "missing")))
+            await #expect(throws: BackupSetError.noFolders) {
+                try await setup.create(BackupPlan(id: UUID(), name: "Empty", folders: []), newPassword: nil)
+            }
+            #expect(setup.destinationIsEmpty)
         }
     }
 
@@ -166,9 +225,9 @@ struct BackupSetCreationTests {
         try await withFolder { folder in
             let setup = Setup(folder: folder, keychainError: KeychainError(status: errSecAuthFailed))
             await #expect(throws: BackupSetError.keychain(reason: KeychainError(status: errSecAuthFailed).reason)) {
-                try await setup.sets.create(folders: ["/a"], at: setup.repository, newPassword: newPassword)
+                try await setup.create(newPassword: newPassword)
             }
-            #expect(!setup.repositoryExists)
+            #expect(setup.destinationIsEmpty)
             #expect(setup.savedSets.isEmpty)
         }
     }
@@ -179,13 +238,15 @@ struct BackupSetCreationTests {
             let setup = Setup(folder: folder)
             // A file where the backup sets' folder would go.
             try Data().write(to: setup.sets.store.folder)
+            let id = UUID()
+            let expected = setup.destinationFolder.appending(path: "Documents-\(id.uuidString.prefix(8).lowercased())").path
             await #expect {
-                try await setup.sets.create(folders: ["/a"], at: setup.repository, newPassword: newPassword)
+                try await setup.create(newPassword: newPassword, id: id)
             } throws: { error in
                 guard case BackupSetError.notSaved(let repository, _) = error else { return false }
-                return repository == setup.repository && error.localizedDescription.contains(setup.repository)
+                return repository == expected && error.localizedDescription.contains(expected)
             }
-            #expect(setup.repositoryExists)
+            #expect(FileManager.default.fileExists(atPath: expected))
         }
     }
 }
@@ -199,11 +260,35 @@ struct BackupSetResticWithoutIDTests {
             try Data("#!/bin/sh\nexit 0\n".utf8).write(to: stub)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
             let setup = Setup(folder: folder, savedPassword: password, restic: ResticRunner(executable: stub))
-            await #expect(throws: BackupSetError.notSaved(repository: setup.repository, reason: "restic did not report the repository's ID.")) {
-                try await setup.sets.create(folders: ["/a"], at: setup.repository, newPassword: nil)
+            let id = UUID()
+            let expected = setup.destinationFolder.appending(path: "Documents-\(id.uuidString.prefix(8).lowercased())").path
+            await #expect(throws: BackupSetError.notSaved(repository: expected, reason: "restic did not report the repository's ID.")) {
+                try await setup.create(newPassword: nil, id: id)
             }
             #expect(setup.savedSets.isEmpty)
         }
+    }
+}
+
+struct RepositoryNameTests {
+    @Test(arguments: [
+        ("Documents", "Documents-"),
+        ("My Photos/2024: raw", "My-Photos-2024-raw-"),
+        (".hidden", "hidden-"),
+        ("../..", "backup-"),
+        ("Bilder från Åre", "Bilder-från-Åre-"),
+    ])
+    func isSafeForAFolderAndEndsWithTheSetsID(_ planName: String, _ start: String) {
+        let id = UUID()
+        let name = BackupSets.repositoryName(plan: BackupPlan(id: UUID(), name: planName, folders: []), backupSet: id)
+        #expect(name == start + id.uuidString.prefix(8).lowercased())
+    }
+
+    @Test func aLongNameIsShortened() {
+        let name = BackupSets.repositoryName(plan: BackupPlan(id: UUID(), name: String(repeating: "a", count: 39) + " b", folders: []), backupSet: UUID())
+        #expect(name.hasPrefix(String(repeating: "a", count: 39) + "-"))
+        #expect(!name.contains("--"))
+        #expect(name.count == 39 + 1 + 8)
     }
 }
 
@@ -237,7 +322,7 @@ struct BackupSetStoreTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = BackupSetStore(folder: folder)
-        let set = BackupSet(id: UUID(), folders: ["/a", "/b"], repository: "/r", repositoryID: "abc")
+        let set = BackupSet(id: UUID(), planID: UUID(), destinationID: UUID(), repository: "/r", repositoryID: "abc")
         try store.save(set)
         try Data("{".utf8).write(to: folder.appending(path: "broken.json"))
 

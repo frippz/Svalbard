@@ -1,0 +1,328 @@
+import SwiftUI
+
+/// The Backup Plans section: the plans, and each plan's folders and backup
+/// sets.
+struct BackupPlansView: View {
+    let library: BackupLibrary
+    @State private var path: [UUID] = []
+    @State private var isAdding = false
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            content
+                .navigationTitle(SidebarItem.backupPlans.title)
+                .navigationDestination(for: UUID.self) { id in
+                    PlanDetailView(library: library, planID: id)
+                }
+                .toolbar {
+                    ToolbarItem {
+                        Button("Add Backup Plan", systemImage: "plus") { isAdding = true }
+                            .accessibilityIdentifier("addBackupPlan")
+                    }
+                }
+        }
+        .sheet(isPresented: $isAdding) {
+            PlanEditor(library: library, plan: BackupPlan(id: UUID(), name: "", folders: []), isNew: true)
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if library.plans.isEmpty && library.unreadablePlans.isEmpty && library.unreadableBackupSets.isEmpty {
+            ContentUnavailableView {
+                Label(SidebarItem.backupPlans.emptyTitle, systemImage: SidebarItem.backupPlans.symbol)
+            } description: {
+                Text(SidebarItem.backupPlans.emptyDescription)
+            } actions: {
+                if library.isLoaded {
+                    Button("Add Backup Plan…") { isAdding = true }
+                }
+            }
+        } else {
+            List {
+                Section {
+                    ForEach(library.plans) { plan in
+                        NavigationLink(value: plan.id) {
+                            LabeledContent {
+                                Text(summary(of: plan))
+                            } label: {
+                                Label(plan.name, systemImage: "folder")
+                            }
+                        }
+                        // The row's cell showed neither text to accessibility
+                        // (seen on macOS 27.3).
+                        .accessibilityLabel(plan.name)
+                        .accessibilityValue(summary(of: plan))
+                    }
+                } footer: {
+                    UnreadableFiles(files: library.unreadablePlans + library.unreadableBackupSets)
+                }
+            }
+        }
+    }
+
+    private func summary(of plan: BackupPlan) -> String {
+        let sets = library.backupSets(of: plan).count
+        let folders = plan.folders.count == 1 ? "1 folder" : "\(plan.folders.count) folders"
+        let destinations = sets == 1 ? "1 destination" : "\(sets) destinations"
+        return "\(folders), \(destinations)"
+    }
+}
+
+private struct PlanDetailView: View {
+    let library: BackupLibrary
+    let planID: UUID
+    @State private var isEditing = false
+    @State private var entry = PasswordEntry()
+    /// The destination waiting for the password sheet.
+    @State private var waiting: Destination?
+    @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.general
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        if let plan = library.plan(planID) {
+            form(plan)
+        } else {
+            ContentUnavailableView("No Such Backup Plan", systemImage: "folder")
+        }
+    }
+
+    private func form(_ plan: BackupPlan) -> some View {
+        Form {
+            Section("Folders") {
+                if plan.folders.isEmpty {
+                    Text("No folders yet. Edit the plan to add the folders to back up.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(plan.folders, id: \.self) { folder in
+                    Label(folder, systemImage: "folder").textSelection(.enabled)
+                }
+            }
+            Section {
+                ForEach(library.backupSets(of: plan)) { set in
+                    LabeledContent(library.destination(set.destinationID)?.name ?? "Unknown destination") {
+                        Text(set.repository).textSelection(.enabled).truncationMode(.middle)
+                    }
+                }
+                if let creating = library.creating, creating.plan == plan.id {
+                    LabeledContent(library.destination(creating.destination)?.name ?? "") {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text("Creating the repository…")
+                        }
+                    }
+                }
+                addDestination(plan)
+            } header: {
+                Text("Destinations")
+            } footer: {
+                Text("Each destination gets an encrypted repository of its own for this plan.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(plan.name)
+        .toolbar {
+            ToolbarItem {
+                Button("Edit…") { isEditing = true }
+                    .accessibilityIdentifier("editBackupPlan")
+            }
+        }
+        .sheet(isPresented: $isEditing) {
+            PlanEditor(library: library, plan: plan, isNew: false)
+        }
+        .sheet(item: $waiting, onDismiss: entry.clear) { destination in
+            PasswordSheet(entry: entry) {
+                // Taken before the sheet clears it.
+                let newPassword = entry.newPassword
+                waiting = nil
+                Task { await library.createBackupSet(plan: plan, destination: destination, newPassword: newPassword) }
+            }
+        }
+        // Cmd-Q closes the window under an open sheet; without this the
+        // typed password could come back in the next window, as in Settings.
+        .onDisappear {
+            entry.clear()
+            waiting = nil
+        }
+        // The sheets show their own failures.
+        .failureAlert(library, isActive: !isEditing && waiting == nil) {
+            settingsTab = .destinations
+            openSettings()
+        }
+    }
+
+    @ViewBuilder private func addDestination(_ plan: BackupPlan) -> some View {
+        let addable = library.destinations(addableTo: plan)
+        if library.destinations.isEmpty {
+            Text("Add a destination in Destinations first.").foregroundStyle(.secondary)
+        } else if plan.folders.isEmpty {
+            Text("Add a folder to the plan before choosing where to back it up.").foregroundStyle(.secondary)
+        } else if !addable.isEmpty {
+            HStack {
+                Spacer()
+                Menu("Add Destination") {
+                    ForEach(addable) { destination in
+                        Button(destination.name) { add(plan, at: destination) }
+                    }
+                }
+                .fixedSize()
+                .disabled(library.isCreating)
+                .accessibilityIdentifier("addDestinationToPlan")
+            }
+        }
+    }
+
+    private func add(_ plan: BackupPlan, at destination: Destination) {
+        Task {
+            switch await library.needsPassword() {
+            case true?: waiting = destination
+            case false?: await library.createBackupSet(plan: plan, destination: destination, newPassword: nil)
+            case nil: break // The library shows the Keychain failure.
+            }
+        }
+    }
+}
+
+/// Adds a plan, or changes a plan's name and folders. A change to the
+/// folders changes no repository.
+private struct PlanEditor: View {
+    let library: BackupLibrary
+    @State var plan: BackupPlan
+    let isNew: Bool
+    @State private var isChoosing = false
+    @State private var isSaving = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Name", text: $plan.name)
+                    .accessibilityIdentifier("planName")
+            }
+            Section {
+                if plan.folders.isEmpty {
+                    Text("No folders").foregroundStyle(.secondary)
+                }
+                ForEach(plan.folders, id: \.self) { folder in
+                    LabeledContent {
+                        Button("Remove", systemImage: "minus.circle") {
+                            plan.folders.removeAll { $0 == folder }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(folder)")
+                    } label: {
+                        Label(folder, systemImage: "folder")
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("Add Folders…") { isChoosing = true }
+                }
+            } header: {
+                Text("Folders to Back Up")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for url in urls where !plan.folders.contains(url.path) { plan.folders.append(url.path) }
+        }
+        .disabled(isSaving)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isNew ? "Add" : "Save") {
+                    isSaving = true
+                    Task {
+                        if await library.save(plan) { dismiss() }
+                        isSaving = false
+                    }
+                }
+                .disabled(plan.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityIdentifier("savePlan")
+            }
+        }
+        .failureAlert(library, isActive: true)
+    }
+}
+
+/// Asks for the encryption password before the first repository is created:
+/// docs/backup-runner.md#credentials.
+private struct PasswordSheet: View {
+    @Bindable var entry: PasswordEntry
+    let create: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Section {
+                SecureField("Password", text: $entry.password)
+                SecureField("Repeat password", text: $entry.confirmation)
+                Toggle("I saved a copy somewhere other than this Mac", isOn: $entry.copySaved)
+            } header: {
+                Text("Encryption Password")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Every backup is encrypted with this password, and it cannot be changed. Without it, your backups cannot be read, even by Svalbard: keep a copy in a password manager or on paper, somewhere other than this Mac.")
+                    if let problem = entry.problem {
+                        Text(problem)
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save Password and Create", action: create)
+                    .disabled(entry.newPassword == nil)
+            }
+        }
+    }
+}
+
+/// Saved files that could not be read, so they are never hidden.
+struct UnreadableFiles: View {
+    let files: [URL]
+
+    var body: some View {
+        if !files.isEmpty {
+            Label {
+                Text("Svalbard could not read \(files.map(\.path).formatted()). Nothing in them is shown, and no backup was changed. Restore the files from a backup, or remove them.")
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+        }
+    }
+}
+
+extension View {
+    /// Shows the library's failure, with an Open Settings button when the fix
+    /// is there.
+    func failureAlert(_ library: BackupLibrary, isActive: Bool, openSettings: (() -> Void)? = nil) -> some View {
+        alert(
+            "Something Went Wrong",
+            isPresented: Binding(get: { isActive && library.failure != nil }, set: { if !$0 { library.failure = nil } }),
+            presenting: library.failure
+        ) { failure in
+            if failure.opensSettings, let openSettings {
+                Button("Open Settings…", action: openSettings)
+            }
+            Button("OK") {}
+        } message: { failure in
+            Text(failure.message)
+        }
+    }
+}
