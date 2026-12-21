@@ -46,7 +46,7 @@ enum BackupSetError: Error, Equatable, LocalizedError {
         case .keychain(let reason):
             "The Keychain refused: \(reason) No backup was changed. Unlock the Keychain or allow Svalbard access, then try again."
         case .initFailed(let reason):
-            "The repository could not be created: \(reason) No backup was changed. Check the destination, then try again."
+            "The repository could not be created: \(reason) No existing backup was changed. Check the destination, then try again."
         case .notSaved(let repository, let reason):
             "The repository at \(repository) was created, but Svalbard could not save the backup set: \(reason) Nothing is backed up to it. Delete it before you try again, since Svalbard never overwrites a repository."
         }
