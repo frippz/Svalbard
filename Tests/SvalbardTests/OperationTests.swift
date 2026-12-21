@@ -72,7 +72,13 @@ struct OperationRetryTests {
         operation.lastError = .init(ResticResult(outcome: .wrongPassword))
         #expect(operation.problem?.detail.hasSuffix("\nCheck the encryption password.") == true)
         operation.lastError = .init(ResticResult(outcome: .failed(.notStarted(reason: ResticOperation.secretsUnreadable))))
-        #expect(operation.problem?.detail.hasSuffix("\nCheck the S3 access key in Settings.") == true)
+        #expect(operation.problem?.detail == """
+            Changes since the last complete backup are not backed up.
+            restic could not start: \(ResticOperation.secretsUnreadable)
+            Check the S3 access key in Settings and the encryption password.
+            """)
+        operation.lastError = .init(ResticResult(outcome: .failed(.signal(SIGKILL))))
+        #expect(operation.problem?.detail.contains("\nrestic was ended by signal 9.\n") == true)
     }
 }
 

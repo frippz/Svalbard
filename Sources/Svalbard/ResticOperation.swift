@@ -94,7 +94,7 @@ extension ResticOperation {
         case .someFilesUnreadable: "Check that they exist and that Svalbard has Full Disk Access."
         case .noRepository: "Check that the destination is connected and holds this backup."
         case .wrongPassword: "Check the encryption password."
-        case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings."
+        case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings and the encryption password."
         default: "Svalbard tried \(failedRuns) times. Check the destination, then try again."
         }
         return MenuBarStatus.Problem(
@@ -117,7 +117,15 @@ extension ResticOperation.Failure {
             lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
         }
         let files = unreadable.map { "\($0.item): \($0.message)" }
-        let text = errorText.split(separator: "\n").map(String.init)
+        var text = errorText.split(separator: "\n").map(String.init)
+        // Otherwise nothing would say what failed.
+        if text.isEmpty, case .failed(let failure) = outcome {
+            text = [switch failure {
+            case .exit(let code): "restic ended with exit code \(code)."
+            case .signal(let signal): "restic was ended by signal \(signal)."
+            case .notStarted(let reason): "restic could not start: \(reason)"
+            }]
+        }
         return (shorten(files, "items") + shorten(text, "lines")).joined(separator: "\n")
     }
 }

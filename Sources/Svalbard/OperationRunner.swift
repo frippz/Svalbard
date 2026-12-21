@@ -19,6 +19,7 @@ actor OperationRunner {
     private var runs: [ResticOperation.ID: Task<Void, Never>] = [:]
     private var timer: Task<Void, Never>?
     private var quitting = false
+    private var starting = false
     private var launched = false
 
     init(
@@ -39,8 +40,8 @@ actor OperationRunner {
     /// what is due. Only the first call does anything, since a second would
     /// take this Svalbard's own restic for a leftover.
     func start() async {
-        guard !launched else { return }
-        launched = true
+        guard !starting else { return }
+        starting = true
         let loaded = store.loadAll()
         unreadable = loaded.unreadable
         for file in unreadable {
@@ -55,11 +56,13 @@ actor OperationRunner {
             // A crash came between the user's cancel and its end.
             if operations[index].cancelRequested { operations[index].state = .cancelled }
         }
-        // Only now, so no run starts while a leftover is being stopped.
+        // Only now, so no run starts while a leftover is being stopped, not
+        // even one added meanwhile.
         for operation in operations {
             self.operations[operation.id] = operation
             keep(operation)
         }
+        launched = true
         reportProblems()
         startDue()
     }
@@ -148,7 +151,9 @@ actor OperationRunner {
             })
         } catch {
             // The error itself could carry a secret, as Keychain errors can.
-            result = ResticResult(outcome: .failed(.notStarted(reason: ResticOperation.secretsUnreadable)))
+            result = ResticResult(outcome: Task.isCancelled
+                ? .cancelled
+                : .failed(.notStarted(reason: ResticOperation.secretsUnreadable)))
         }
         ended(id, result)
     }
