@@ -75,7 +75,7 @@ extension ResticOperation {
 
     /// The reason a run gives when the Keychain refused a secret. Not the
     /// Keychain's error, whose text could carry the secret.
-    static let secretsUnreadable = "Its password or access key could not be read."
+    static let secretsUnreadable = "the encryption password or S3 access key could not be read from the Keychain."
 
     /// What the menu bar shows for an operation that ended badly: what
     /// failed, what is at risk and what to do.
@@ -120,11 +120,12 @@ extension ResticOperation.Failure {
         var text = errorText.split(separator: "\n").map(String.init)
         // Otherwise nothing would say what failed.
         if text.isEmpty, case .failed(let failure) = outcome {
-            text = [switch failure {
+            let line = switch failure {
             case .exit(let code): "restic ended with exit code \(code)."
             case .signal(let signal): "restic was ended by signal \(signal)."
             case .notStarted(let reason): "restic could not start: \(reason)"
-            }]
+            }
+            text = [line]
         }
         return (shorten(files, "items") + shorten(text, "lines")).joined(separator: "\n")
     }
