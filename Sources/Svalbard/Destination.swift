@@ -107,7 +107,7 @@ enum DestinationError: Error, Equatable, LocalizedError {
         case .notAbsolute: "Choose a folder on this Mac."
         case .onVolume:
             "Svalbard cannot back up to external disks or network shares yet. Choose a folder on this Mac's disk."
-        case .noRegion: "Enter the bucket's AWS region, such as eu-north-1."
+        case .noRegion: "Choose the bucket's AWS region."
         case .noBucket:
             "Enter a bucket name of 3 to 63 lowercase letters, digits, hyphens and dots that starts and ends with a letter or digit, has no two dots in a row and is not an IP address."
         case .missingFolder:

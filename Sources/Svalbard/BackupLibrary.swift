@@ -181,8 +181,9 @@ final class PasswordEntry {
 
     /// What still keeps the password from being used.
     var problem: String? {
-        if password.count < BackupSets.minimumPasswordLength {
-            return "Use at least \(BackupSets.minimumPasswordLength) characters."
+        let missing = BackupSets.minimumPasswordLength - password.count
+        if missing > 0 {
+            return "Use at least \(BackupSets.minimumPasswordLength) characters: \(missing) more."
         }
         if confirmation != password { return "The two passwords are not the same." }
         if !copySaved { return "Save a copy of the password somewhere other than this Mac, then confirm it." }

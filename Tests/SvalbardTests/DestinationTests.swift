@@ -28,6 +28,17 @@ struct DestinationTests {
         #expect(Destination(id: UUID(), name: "Somewhere", kind: kind).problem == expected)
     }
 
+    @Test func theRegionListHasEachValidCodeOnce() {
+        let codes = S3Region.areas.flatMap(\.regions).map(\.code)
+        #expect(codes.count == 35)
+        #expect(Set(codes).count == codes.count)
+        for code in codes {
+            #expect(Destination(id: UUID(), name: "S3", kind: .s3(region: code, bucket: "bucket", path: "")).problem == nil, "\(code)")
+        }
+        #expect(S3Region.isListed("eu-north-1"))
+        #expect(!S3Region.isListed("xx-new-1"))
+    }
+
     @Test(arguments: [
         ("my-bucket.backups-2", true),
         ("abc", true),

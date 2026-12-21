@@ -118,4 +118,10 @@ struct PasswordEntryTests {
         entry.clear()
         #expect(entry.password.isEmpty && entry.confirmation.isEmpty && !entry.copySaved)
     }
+
+    @Test func aShortPasswordSaysHowManyCharactersAreMissing() {
+        let entry = PasswordEntry()
+        entry.password = "ninechars"
+        #expect(entry.problem == "Use at least 12 characters: 3 more.")
+    }
 }

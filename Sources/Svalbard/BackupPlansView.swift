@@ -268,12 +268,12 @@ private struct PasswordSheet: View {
                 Text("Encryption Password")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Every backup is encrypted with this password, and it cannot be changed. Without it, your backups cannot be read, even by Svalbard: keep a copy in a password manager or on paper, somewhere other than this Mac.")
                     if let problem = entry.problem {
-                        Text(problem)
+                        ProblemText(problem)
                     }
+                    Text("Every backup is encrypted with this password, and it cannot be changed. Without it, your backups cannot be read, even by Svalbard: keep a copy in a password manager or on paper, somewhere other than this Mac.")
+                        .foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
