@@ -9,7 +9,8 @@ enum ResticMessage: Equatable, Sendable {
     case summary(BackupSummary)
     /// Why restic is about to exit with an error.
     case exitError(code: Int32, message: String)
-    /// `init` created the repository with this ID (seen with restic 0.20.0).
+    /// `init` created the repository with this ID (seen with restic 0.20.0;
+    /// unverified as a guarantee).
     case initialized(repositoryID: String)
 
     /// `nil` for anything else. `check` has a `summary` and an `error` with other

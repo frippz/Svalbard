@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 /// Holds at most one S3 access key. Every call throws when the store fails;
 /// `nil` only ever means that no key is saved.
@@ -33,9 +32,7 @@ actor KeychainS3AccessKeyStore: S3AccessKeyStore {
     }
 
     func load() throws -> S3AccessKey? {
-        guard let (id, data) = try item.read(withPassword: true) else { return nil }
-        guard let data, let secret = String(data: data, encoding: .utf8) else { throw KeychainError(status: errSecDecode) }
-        return S3AccessKey(id: id, secret: secret)
+        try item.readText().map { S3AccessKey(id: $0.account, secret: $0.text) }
     }
 
     func save(_ key: S3AccessKey) throws {

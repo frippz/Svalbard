@@ -149,6 +149,8 @@ struct BackupSetCreationTests {
         ("relative/folder", .unsupportedLocation),
         ("sftp:nas:/backups", .unsupportedLocation),
         ("s3:", .unsupportedLocation),
+        ("s3:bucket", .unsupportedLocation),
+        ("s3:https:///bucket", .unsupportedLocation),
     ])
     func unusableLocationsAreRefusedBeforeResticRuns(_ location: String, _ expected: BackupSetError) async throws {
         try await withFolder { folder in
@@ -184,6 +186,23 @@ struct BackupSetCreationTests {
                 return repository == setup.repository && error.localizedDescription.contains(setup.repository)
             }
             #expect(setup.repositoryExists)
+        }
+    }
+}
+
+struct BackupSetResticWithoutIDTests {
+    /// A restic that ends well but names no repository may still have made one.
+    @Test(.timeLimit(.minutes(1)))
+    func anInitWithoutAnIDNamesTheRepository() async throws {
+        try await withFolder { folder in
+            let stub = folder.appending(path: "stub")
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: stub)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+            let setup = Setup(folder: folder, savedPassword: password, restic: ResticRunner(executable: stub))
+            await #expect(throws: BackupSetError.notSaved(repository: setup.repository, reason: "restic did not report the repository's ID.")) {
+                try await setup.sets.create(folders: ["/a"], at: setup.repository, newPassword: nil)
+            }
+            #expect(setup.savedSets.isEmpty)
         }
     }
 }

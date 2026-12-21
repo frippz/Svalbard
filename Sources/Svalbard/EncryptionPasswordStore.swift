@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 /// Holds the one encryption password that every repository shares:
 /// docs/adr/0003-backup-sets.md. Every call throws when the store fails;
@@ -24,9 +23,7 @@ actor KeychainEncryptionPasswordStore: EncryptionPasswordStore {
     }
 
     func load() throws -> String? {
-        guard let (_, data) = try item.read(withPassword: true) else { return nil }
-        guard let data, let password = String(data: data, encoding: .utf8) else { throw KeychainError(status: errSecDecode) }
-        return password
+        try item.readText()?.text
     }
 
     func save(_ password: String) throws {

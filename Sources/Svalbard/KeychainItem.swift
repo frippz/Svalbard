@@ -38,7 +38,8 @@ struct KeychainItem: Sendable {
         return (account, password)
     }
 
-    /// Fails with `errSecDuplicateItem` when the item exists.
+    /// Fails with `errSecDuplicateItem` when the item exists:
+    /// https://developer.apple.com/documentation/security/secitemadd(_:_:)
     func add(account: String, password: Data, label: String) throws {
         try check(SecItemAdd(query.merging([
             kSecAttrAccount: account,
@@ -54,6 +55,13 @@ struct KeychainItem: Sendable {
         let updated = SecItemUpdate(query as CFDictionary, values as CFDictionary)
         guard updated == errSecItemNotFound else { return try check(updated) }
         try add(account: account, password: password, label: label)
+    }
+
+    /// The password as text.
+    func readText() throws -> (account: String, text: String)? {
+        guard let (account, data) = try read(withPassword: true) else { return nil }
+        guard let data, let text = String(data: data, encoding: .utf8) else { throw KeychainError(status: errSecDecode) }
+        return (account, text)
     }
 
     func remove() throws {

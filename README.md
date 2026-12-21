@@ -10,8 +10,8 @@ access key in the Keychain and make Svalbard start at login. The app contains
 [restic](docs/adr/0002-restic-engine.md) and code that runs it, resumes or
 retries saved operations, and creates a backup set's repository with an
 encryption password kept in the Keychain. Nothing in the app calls that code
-yet: nothing backs up, and nothing uses the key. Technical feasibility research is tracked in the
-[feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
+yet: nothing backs up, and nothing uses the key. Technical feasibility
+research is tracked in the [feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
 what Svalbard is meant to become is in the [product scope](docs/scope.md).
 
 ## Development
