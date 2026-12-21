@@ -42,16 +42,37 @@ struct OperationRetryTests {
         operation.state = .incomplete
         operation.lastError = .init(ResticResult(
             outcome: .someFilesUnreadable,
-            errors: [BackupError(item: "/a", message: "permission denied")],
+            errors: (1...4).map { BackupError(item: "/\($0)", message: "permission denied") },
             errorText: "/gone does not exist"))
         let problem = try #require(operation.problem)
         #expect(problem.title == "Backup Incomplete")
-        #expect(problem.detail == "/a: permission denied\n/gone does not exist")
+        #expect(problem.detail == """
+            These were not backed up:
+            /1: permission denied
+            /2: permission denied
+            and 2 more items
+            /gone does not exist
+            Check that they exist and that Svalbard has Full Disk Access.
+            """)
+    }
 
+    @Test func aFailureSaysWhatIsAtRiskAndWhatToDo() {
+        var operation = ResticOperation(command: ResticCommand(name: "backup"), repository: "/r", savedAt: start)
         operation.state = .failed
-        operation.lastError?.errorText = "1\n2\n3"
+        operation.failedRuns = 4
+        operation.lastError = .init(ResticResult(outcome: .failed(.exit(1)), errorText: "1\n2\n3\n4"))
         #expect(operation.problem?.title == "Backup Failed")
-        #expect(operation.problem?.detail == "/a: permission denied\n1\n2\nand 1 more")
+        #expect(operation.problem?.detail == """
+            Changes since the last complete backup are not backed up.
+            1
+            2
+            and 2 more lines
+            Svalbard tried 4 times. Check the destination, then try again.
+            """)
+        operation.lastError = .init(ResticResult(outcome: .wrongPassword))
+        #expect(operation.problem?.detail.hasSuffix("\nCheck the encryption password.") == true)
+        operation.lastError = .init(ResticResult(outcome: .failed(.notStarted(reason: ResticOperation.secretsUnreadable))))
+        #expect(operation.problem?.detail.hasSuffix("\nCheck the S3 access key in Settings.") == true)
     }
 }
 
@@ -221,7 +242,7 @@ struct OperationRunnerTests {
             #expect(ended.failedRuns == 4)
             #expect(ended.nextRun == nil)
             #expect(setup.problems.list.map(\.title) == ["Backup Failed"])
-            #expect(setup.problems.list.first?.detail == "it broke")
+            #expect(setup.problems.list.first?.detail.contains("\nit broke\n") == true)
 
             // Still shown after a relaunch.
             setup.problems.set([])
@@ -249,7 +270,7 @@ struct OperationRunnerTests {
             await runner.idle()
             #expect(setup.read("runs") == "run\n")
             #expect(setup.problems.list.first?.title == "Backup Incomplete")
-            #expect(setup.problems.list.first?.detail == "/a: permission denied\n/gone does not exist")
+            #expect(setup.problems.list.first?.detail.contains("/a: permission denied\n/gone does not exist") == true)
         }
     }
 
@@ -287,13 +308,54 @@ struct OperationRunnerTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aLaterOperationWaitsWhileAnEarlierOneWaitsForItsRetry() async throws {
+        try await withSetup { setup in
+            try setup.script(#"echo "$1" >>log; [ "$1" = check ]"#)
+            let runner = setup.runner()
+            await runner.start()
+            // Each saved a second after the one before, since the order of
+            // operations saved at the same time is not defined.
+            for (command, repository) in [(backup, "/r"), (ResticCommand(name: "check"), "/r"), (ResticCommand(name: "check"), "/other")] {
+                try await runner.add(command, to: repository)
+                setup.clock.advance(1)
+            }
+            await runner.idle()
+            // The backup failed and waits 5 minutes; the other repository's
+            // operation did not wait for it.
+            #expect(setup.read("log").split(separator: "\n").sorted() == ["backup", "check"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSecondStartDoesNothing() async throws {
+        try await withSetup { setup in
+            try setup.script("echo run >>runs; touch started; while :; do sleep 0.1; done")
+            let runner = setup.runner()
+            await runner.start()
+            try await runner.add(backup, to: "/r")
+            try await setup.waitFor("started")
+            while setup.store.loadAll().operations.first?.currentRun == nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            await runner.start()
+            try await Task.sleep(for: .milliseconds(300))
+            let saved = setup.store.loadAll().operations.first
+            #expect(saved?.failedRuns == 0)
+            #expect(saved?.currentRun != nil)
+            await runner.stop()
+            #expect(setup.read("runs") == "run\n")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func anUnreadableOperationIsShownAndKept() async throws {
         try await withSetup { setup in
             try FileManager.default.createDirectory(at: setup.store.folder, withIntermediateDirectories: true)
             let broken = setup.store.folder.appending(path: "broken.json")
             try Data("{".utf8).write(to: broken)
             await setup.runner().start()
-            #expect(setup.problems.list.map(\.detail) == ["broken.json"])
+            #expect(setup.problems.list.count == 1)
+            #expect(setup.problems.list.first?.detail.contains("broken.json") == true)
             #expect(FileManager.default.fileExists(atPath: broken.path))
         }
     }

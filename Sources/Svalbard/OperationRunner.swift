@@ -19,6 +19,7 @@ actor OperationRunner {
     private var runs: [ResticOperation.ID: Task<Void, Never>] = [:]
     private var timer: Task<Void, Never>?
     private var quitting = false
+    private var launched = false
 
     init(
         store: OperationStore,
@@ -35,23 +36,28 @@ actor OperationRunner {
     }
 
     /// At launch: stops what a crashed Svalbard left running, then starts
-    /// what is due.
+    /// what is due. Only the first call does anything, since a second would
+    /// take this Svalbard's own restic for a leftover.
     func start() async {
+        guard !launched else { return }
+        launched = true
         let loaded = store.loadAll()
         unreadable = loaded.unreadable
         for file in unreadable {
             Self.logger.error("Svalbard could not read the saved operation \(file.path, privacy: .public); it is left as it is")
         }
-        for var operation in loaded.operations {
-            if operation.state == .pending, let run = operation.currentRun {
+        var operations = loaded.operations
+        for index in operations.indices where operations[index].state == .pending {
+            if let run = operations[index].currentRun {
                 await Self.stopLeftover(run, of: restic)
-                operation.currentRun = nil
+                operations[index].currentRun = nil
             }
             // A crash came between the user's cancel and its end.
-            if operation.state == .pending, operation.cancelRequested {
-                operation.state = .cancelled
-            }
-            operations[operation.id] = operation
+            if operations[index].cancelRequested { operations[index].state = .cancelled }
+        }
+        // Only now, so no run starts while a leftover is being stopped.
+        for operation in operations {
+            self.operations[operation.id] = operation
             keep(operation)
         }
         reportProblems()
@@ -88,20 +94,29 @@ actor OperationRunner {
         }
     }
 
-    /// Starts every operation that is due and whose repository is free, and
-    /// sets a timer for the next one. Also called on wake.
+    /// Starts each repository's earliest saved operation when it is due and
+    /// no run of that repository is going, and sets a timer for the next one.
+    /// Also called on wake.
     func startDue() {
-        guard !quitting else { return }
+        guard launched, !quitting else { return }
         let date = now()
-        var busy = Set(runs.keys.compactMap { operations[$0]?.repository })
-        let waiting = operations.values
-            .filter { $0.state == .pending && runs[$0.id] == nil }
-            .sorted { $0.savedAt < $1.savedAt }
-        for operation in waiting where !busy.contains(operation.repository) && operation.nextRun ?? .distantPast <= date {
-            busy.insert(operation.repository)
-            runs[operation.id] = Task { await self.run(operation.id) }
+        var taken = Set(runs.keys.compactMap { operations[$0]?.repository })
+        for operation in waiting where !taken.contains(operation.repository) {
+            // Later operations wait their turn, also while this one waits to
+            // be retried.
+            taken.insert(operation.repository)
+            if operation.nextRun ?? .distantPast <= date {
+                runs[operation.id] = Task { await self.run(operation.id) }
+            }
         }
         setTimer()
+    }
+
+    /// Pending operations without a run, in the order they were saved.
+    private var waiting: [ResticOperation] {
+        operations.values
+            .filter { $0.state == .pending && runs[$0.id] == nil }
+            .sorted { $0.savedAt < $1.savedAt }
     }
 
     /// For a full quit: stops restic, and leaves each operation to start
@@ -128,12 +143,12 @@ actor OperationRunner {
         let result: ResticResult
         do {
             let repository = try await repositories(operation.repository)
-            result = await restic.run(operation.command, in: repository) { process in
+            result = await restic.run(operation.command, in: repository, onStart: { process in
                 await self.started(id, process)
-            }
+            })
         } catch {
             // The error itself could carry a secret, as Keychain errors can.
-            result = ResticResult(outcome: .failed(.notStarted(reason: "Its password or access key could not be read.")))
+            result = ResticResult(outcome: .failed(.notStarted(reason: ResticOperation.secretsUnreadable)))
         }
         ended(id, result)
     }
@@ -155,7 +170,8 @@ actor OperationRunner {
             reportProblems()
             startDue()
         }
-        if quitting && !operation.cancelRequested {
+        // A run that ended by itself just before the quit keeps its outcome.
+        if quitting && !operation.cancelRequested && result.outcome == .cancelled {
             Self.logger.notice("Operation \(id, privacy: .public) stopped by quitting; it starts again at the next launch")
             return
         }
@@ -164,7 +180,7 @@ actor OperationRunner {
         case .end(let state):
             operation.state = state
             operation.nextRun = nil
-            if state == .failed || state == .incomplete {
+            if state.isProblem {
                 if state == .failed { operation.failedRuns += 1 }
                 operation.lastError = ResticOperation.Failure(result)
                 Self.logger.error("Operation \(id, privacy: .public) ended \(state.rawValue, privacy: .public) after \(operation.failedRuns, privacy: .public) failed runs")
@@ -204,7 +220,10 @@ actor OperationRunner {
         let files = unreadable.map {
             MenuBarStatus.Problem(
                 title: "Saved Operation Can’t Be Read",
-                detail: $0.lastPathComponent,
+                detail: """
+                    Svalbard can’t tell what \($0.lastPathComponent) asked for, so it was not \
+                    finished. No backup was changed. The file is kept in \($0.deletingLastPathComponent().path).
+                    """,
                 action: "Show Details")
         }
         onProblems(all().compactMap(\.problem) + files)
@@ -214,10 +233,7 @@ actor OperationRunner {
     /// `startDue()`, so a missed timer only delays a run.
     private func setTimer() {
         timer?.cancel()
-        let next = operations.values
-            .filter { $0.state == .pending && runs[$0.id] == nil }
-            .compactMap(\.nextRun)
-            .min()
+        let next = waiting.compactMap(\.nextRun).min()
         guard let next else { return }
         let wait = max(next.timeIntervalSince(now()), 0)
         timer = Task {

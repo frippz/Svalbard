@@ -12,8 +12,8 @@ and runs them as [Shape](#shape) says, one restic process per repository at a
 time; it retries a failed run after 5, 15 and 60 minutes and then ends the
 operation failed, and shows a failed or incomplete one in the menu bar. It
 retries exit 11 like any failure and confirms no snapshot. Nothing in the app
-creates an operation yet, and everything else here is planned. The design assumes restic 0.20.0, the
-engine [ADR 0002](adr/0002-restic-engine.md) chose.
+creates an operation yet, and everything else here is planned. The design
+assumes restic 0.20.0, the engine [ADR 0002](adr/0002-restic-engine.md) chose.
 The runner lives in the app itself, which `launchd` starts, as
 [ADR 0005](adr/0005-launch-agent.md) decides.
 
@@ -33,9 +33,9 @@ Claims marked "seen in #8" were observed in the
 - A **run** is one restic process working on an operation. An operation may
   need several.
 
-An operation's file holds what the user asked for, its state, its attempts, the
-process ID and start time of its current run, and its last error. It never holds
-a secret. Each run builds its restic command afresh, from those choices and the
+An operation's file holds what the user asked for, its state, how many runs
+failed, the process ID and start time of its current run, and its last error. It
+never holds a secret. Each run builds its restic command afresh, from those choices and the
 current settings, so recovery from sleep, quit, crash, network loss and restart
 is one rule: **start the operation's next run.** At launch, Svalbard first stops a restic
 process that a crashed Svalbard left running.

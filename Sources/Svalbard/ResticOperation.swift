@@ -12,11 +12,14 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
         case incomplete
         case failed
         case cancelled
+
+        /// Shown to the user until it is dealt with.
+        var isProblem: Bool { self == .failed || self == .incomplete }
     }
 
     /// What the last failed run left to show.
     struct Failure: Codable, Equatable, Sendable {
-        var outcome: String
+        var outcome: ResticOutcome
         var unreadable: [BackupError]
         var errorText: String
     }
@@ -70,31 +73,51 @@ extension ResticOperation {
         }
     }
 
-    /// What the menu bar shows for an operation that ended badly.
+    /// The reason a run gives when the Keychain refused a secret. Not the
+    /// Keychain's error, whose text could carry the secret.
+    static let secretsUnreadable = "Its password or access key could not be read."
+
+    /// What the menu bar shows for an operation that ended badly: what
+    /// failed, what is at risk and what to do.
     var problem: MenuBarStatus.Problem? {
-        guard let lastError, state == .failed || state == .incomplete else { return nil }
-        let what = command.name.capitalized
+        guard let lastError, state.isProblem else { return nil }
+        let (what, risk): (String, String) = switch command.name {
+        case "backup": ("Backup", state == .incomplete
+            ? "These were not backed up:"
+            : "Changes since the last complete backup are not backed up.")
+        case "restore": ("Restore", "Files were not restored.")
+        case "check": ("Check", "The backup could not be verified.")
+        case "forget", "prune": ("Removal of Old Snapshots", "Old snapshots were kept; nothing was lost.")
+        default: ("restic \(command.name)", "")
+        }
+        let advice = switch lastError.outcome {
+        case .someFilesUnreadable: "Check that they exist and that Svalbard has Full Disk Access."
+        case .noRepository: "Check that the destination is connected and holds this backup."
+        case .wrongPassword: "Check the encryption password."
+        case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings."
+        default: "Svalbard tried \(failedRuns) times. Check the destination, then try again."
+        }
         return MenuBarStatus.Problem(
             title: state == .incomplete ? "\(what) Incomplete" : "\(what) Failed",
-            detail: lastError.summary,
+            detail: [risk, lastError.summary, advice].filter { !$0.isEmpty }.joined(separator: "\n"),
             action: "Show Details")
     }
 }
 
 extension ResticOperation.Failure {
     init(_ result: ResticResult) {
-        self.init(outcome: String(describing: result.outcome), unreadable: result.errors, errorText: result.errorText)
+        self.init(outcome: result.outcome, unreadable: result.errors, errorText: result.errorText)
     }
 
     /// Both what could not be read and restic's own text, since a source that
     /// is missing is named only in the text: see
     /// `ResticOutcome.someFilesUnreadable`.
     var summary: String {
-        let lines = unreadable.map { "\($0.item): \($0.message)" }
-            + errorText.split(separator: "\n").map(String.init)
-        guard !lines.isEmpty else { return "restic ended with \(outcome)." }
-        let shown = 3
-        guard lines.count > shown else { return lines.joined(separator: "\n") }
-        return (lines.prefix(shown) + ["and \(lines.count - shown) more"]).joined(separator: "\n")
+        func shorten(_ lines: [String], _ more: String) -> [String] {
+            lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
+        }
+        let files = unreadable.map { "\($0.item): \($0.message)" }
+        let text = errorText.split(separator: "\n").map(String.init)
+        return (shorten(files, "items") + shorten(text, "lines")).joined(separator: "\n")
     }
 }
