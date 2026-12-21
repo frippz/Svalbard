@@ -14,6 +14,9 @@ DEAD_CODE_STRIPPING = YES
 GENERATE_INFOPLIST_FILE = YES
 
 SDKROOT = macosx
+// macOS 27 runs on Macs with Apple's own chips only, and the bundled restic is
+// arm64: https://support.apple.com/en-us/127255
+ARCHS = arm64
 COPY_PHASE_STRIP = NO
 // On by default for backwards compatibility only; Apple recommends NO:
 // https://developer.apple.com/documentation/xcode/build-settings-reference#Always-Search-User-Paths-Deprecated

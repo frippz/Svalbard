@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Downloads the restic release pinned in Config/Restic.xcconfig to
+# .restic/restic, gitignored, where the Xcode build takes it from. Does
+# nothing when that file already matches the pin.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+pin() { sed -n "s/^$1 = //p" Config/Restic.xcconfig; }
+version=$(pin RESTIC_VERSION)
+download_sha256=$(pin RESTIC_DOWNLOAD_SHA256)
+program_sha256=$(pin RESTIC_SHA256)
+
+matches() { [ "$(shasum -a 256 <"$1" | cut -d' ' -f1)" = "$2" ]; }
+fail() { echo "fetch-restic: $1" >&2; exit 1; }
+
+if [ -f .restic/restic ] && matches .restic/restic "$program_sha256"; then
+  exit 0
+fi
+
+# Start empty, so a failure leaves no restic behind.
+rm -rf .restic
+mkdir .restic
+trap 'rm -f .restic/download.bz2 .restic/unverified' EXIT
+
+echo "Downloading restic $version"
+curl --fail --silent --show-error --location --retry 3 --output .restic/download.bz2 \
+  "https://github.com/restic/restic/releases/download/v$version/restic_${version}_darwin_arm64.bz2" ||
+  fail "the download failed"
+matches .restic/download.bz2 "$download_sha256" ||
+  fail "the download does not match the pinned SHA-256; nothing was kept"
+bunzip2 -c .restic/download.bz2 >.restic/unverified
+matches .restic/unverified "$program_sha256" ||
+  fail "the program does not match the pinned SHA-256; nothing was kept"
+chmod 755 .restic/unverified
+mv .restic/unverified .restic/restic
