@@ -27,7 +27,7 @@ struct BackupPlansView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if library.plans.isEmpty && library.unreadablePlans.isEmpty {
+        if library.plans.isEmpty && library.unreadablePlans.isEmpty && library.unreadableBackupSets.isEmpty {
             ContentUnavailableView {
                 Label(SidebarItem.backupPlans.emptyTitle, systemImage: SidebarItem.backupPlans.symbol)
             } description: {
@@ -48,6 +48,10 @@ struct BackupPlansView: View {
                                 Label(plan.name, systemImage: "folder")
                             }
                         }
+                        // The row's cell showed neither text to accessibility
+                        // (seen on macOS 27.3).
+                        .accessibilityLabel(plan.name)
+                        .accessibilityValue(summary(of: plan))
                     }
                 } footer: {
                     UnreadableFiles(files: library.unreadablePlans + library.unreadableBackupSets)
@@ -280,7 +284,7 @@ private struct PasswordSheet: View {
                 Button("Cancel") { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Create Backup", action: create)
+                Button("Save Password and Create", action: create)
                     .disabled(entry.newPassword == nil)
             }
         }

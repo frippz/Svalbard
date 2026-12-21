@@ -199,6 +199,18 @@ struct BackupSetCreationTests {
         }
     }
 
+    @Test func aLinkToVolumesIsRefusedBeforeResticRuns() async throws {
+        try await withFolder { folder in
+            let setup = Setup(folder: folder, savedPassword: password, restic: ResticRunner(executable: folder.appending(path: "missing")))
+            let link = folder.appending(path: "NAS")
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/Volumes")
+            await #expect(throws: BackupSetError.destination(.onVolume)) {
+                try await setup.create(at: Destination(id: UUID(), name: "NAS", kind: .folder(path: link.path)), newPassword: nil)
+            }
+            #expect(setup.savedSets.isEmpty)
+        }
+    }
+
     @Test func aPlanWithoutFoldersIsRefusedBeforeResticRuns() async throws {
         try await withFolder { folder in
             let setup = Setup(folder: folder, savedPassword: password, restic: ResticRunner(executable: folder.appending(path: "missing")))

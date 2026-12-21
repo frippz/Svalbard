@@ -19,6 +19,7 @@ struct DestinationTests {
         (.folder(path: "/Volumes/NAS"), .onVolume),
         (.folder(path: "/volumes/NAS/backups"), .onVolume),
         (.folder(path: "/Users/../Volumes/NAS"), .onVolume),
+        (.folder(path: "/System/Volumes/Data/Volumes/NAS"), nil),
         (.s3(region: "eu-north-1", bucket: "bucket", path: ""), nil),
         (.s3(region: "EU", bucket: "bucket", path: ""), .noRegion),
         (.s3(region: "eu-north-1", bucket: "a/b", path: ""), .noBucket),
@@ -31,13 +32,17 @@ struct DestinationTests {
         #expect(Destination(id: UUID(), name: "  ", kind: .folder(path: "/Users/me")).problem == .noName)
     }
 
-    @Test func aLinkToAVolumeIsRefused() throws {
+    /// The link's text passes `problem`; the disk check catches it.
+    @Test func onlyTheStartupDiskIsAccepted() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let link = folder.appending(path: "NAS")
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/Volumes")
-        #expect(Destination(id: UUID(), name: "NAS", kind: .folder(path: link.path)).problem == .onVolume)
+        #expect(Destination(id: UUID(), name: "NAS", kind: .folder(path: link.path)).problem == nil)
+        #expect(!Destination.isOnStartupDisk(link.path))
+        #expect(Destination.isOnStartupDisk(folder.path))
+        #expect(Destination.isOnStartupDisk(NSHomeDirectory()))
     }
 
     @Test func plansAndDestinationsLoadBack() throws {

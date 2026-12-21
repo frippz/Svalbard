@@ -14,8 +14,9 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
     var name: String
     var kind: Kind
 
-    /// Why the destination cannot be used, or `nil`. Checks only what it holds,
-    /// not whether a folder exists.
+    /// Why the destination cannot be used, or `nil`. Checks only the text it
+    /// holds, never the disk, so views can ask at every redraw;
+    /// `BackupSets.create` checks the folder itself.
     var problem: DestinationError? {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .noName }
         switch kind {
@@ -43,12 +44,29 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// Volumes under /Volumes can vanish and leave an empty mount point that
-    /// restic would write into, until #53 and #57 guard them. Links are
-    /// followed, and case is ignored, since APFS volumes usually ignore it.
+    /// restic writes into
+    /// (docs/research/0007-nas-lifecycle/README.md#unavailable-destination),
+    /// until #53 and #57 guard them. Case is ignored, since the startup disk
+    /// usually ignores it (unverified). A link or a mount elsewhere is caught
+    /// by `isOnStartupDisk`.
     private static func isOnVolume(_ path: String) -> Bool {
-        let resolved = URL(filePath: path).standardizedFileURL.resolvingSymlinksInPath().path
-        let lowered = resolved.lowercased()
+        let lowered = URL(filePath: path).standardizedFileURL.path.lowercased()
         return lowered == "/volumes" || lowered.hasPrefix("/volumes/")
+    }
+
+    /// Whether the folder, after links, is on the startup disk: its system or
+    /// its data volume, which holds the home folder, and not under /Volumes,
+    /// where an unmounted volume's empty mount point is on the startup disk
+    /// too. Any other volume, however it is reached, could vanish as
+    /// `isOnVolume` says. Reads the disk.
+    static func isOnStartupDisk(_ path: String) -> Bool {
+        func volume(_ url: URL) -> URL? {
+            try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeURLKey]).volume?.standardizedFileURL
+        }
+        let resolved = URL(filePath: path).resolvingSymlinksInPath().path
+        guard !isOnVolume(resolved), let own = volume(URL(filePath: path)) else { return false }
+        let startup = [URL(filePath: "/"), FileManager.default.homeDirectoryForCurrentUser].compactMap(volume)
+        return startup.contains(own)
     }
 }
 

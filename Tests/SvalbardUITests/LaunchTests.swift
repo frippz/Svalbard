@@ -47,12 +47,12 @@ final class LaunchTests: XCTestCase {
         name.click()
         name.typeText("Holiday Photos")
         app.buttons["savePlan"].click()
-        XCTAssertTrue(app.staticTexts["Holiday Photos"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["Holiday Photos"].firstMatch.waitForExistence(timeout: 5))
 
         app.terminate()
         app = launchWithOwnData()
         app.descendants(matching: .any)["sidebar.backupPlans"].firstMatch.click()
-        XCTAssertTrue(app.staticTexts["Holiday Photos"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["Holiday Photos"].firstMatch.waitForExistence(timeout: 10))
     }
 
     @MainActor

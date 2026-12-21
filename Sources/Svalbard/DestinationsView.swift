@@ -24,6 +24,10 @@ struct DestinationsView: View {
                     canMove: !library.isUsed(destination))
             }
             .failureAlert(library, isActive: editing == nil)
+            // Back from Settings, where the key may have changed.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                Task { await library.refreshS3AccessKey() }
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -65,9 +69,9 @@ struct DestinationsView: View {
             Text(destination.summary)
                 .foregroundStyle(.secondary)
                 .truncationMode(.middle)
-            if case .s3 = destination.kind, library.hasS3AccessKey == false {
+            if case .s3 = destination.kind, library.hasS3AccessKey != true {
                 HStack {
-                    Label("No Amazon S3 access key is saved.", systemImage: "exclamationmark.triangle")
+                    Label(library.s3AccessKeyProblem ?? "No Amazon S3 access key is saved.", systemImage: "exclamationmark.triangle")
                     Button("Open Settings…", action: showSettings)
                 }
                 .foregroundStyle(.secondary)

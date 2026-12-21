@@ -109,11 +109,14 @@ struct BackupSets: Sendable {
         guard !plan.folders.isEmpty else { throw BackupSetError.noFolders }
         if let problem = destination.problem { throw BackupSetError.destination(problem) }
         if case .folder(let path) = destination.kind {
-            // restic would create a missing folder, which the user did not choose.
+            // restic creates every missing folder on the way
+            // (https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/local/local.go#L62-L80),
+            // and the user chose only the destination's.
             var isFolder: ObjCBool = false
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else {
                 throw BackupSetError.destination(.missingFolder)
             }
+            guard Destination.isOnStartupDisk(path) else { throw BackupSetError.destination(.onVolume) }
         }
         if store.loadAll().items.contains(where: { $0.planID == plan.id && $0.destinationID == destination.id }) {
             throw BackupSetError.alreadyExists

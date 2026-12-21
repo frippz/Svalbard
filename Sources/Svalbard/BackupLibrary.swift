@@ -23,6 +23,8 @@ final class BackupLibrary {
     private(set) var isLoaded = false
     /// `nil` until read, or when the Keychain could not be read.
     private(set) var hasS3AccessKey: Bool?
+    /// Why the S3 access key could not be read.
+    private(set) var s3AccessKeyProblem: String?
     /// The plan and destination whose backup set is being created. One at a
     /// time, since the user waits for each.
     private(set) var creating: (plan: UUID, destination: UUID)?
@@ -52,8 +54,21 @@ final class BackupLibrary {
         for file in plans.unreadable + destinations.unreadable + sets.unreadable {
             logger.error("Could not read \(file.path, privacy: .public)")
         }
-        hasS3AccessKey = try? await self.sets.s3AccessKeys.savedID() != nil
+        await refreshS3AccessKey()
         isLoaded = true
+    }
+
+    /// Settings can add or remove the key while the main window is open.
+    func refreshS3AccessKey() async {
+        do {
+            hasS3AccessKey = try await sets.s3AccessKeys.savedID() != nil
+            s3AccessKeyProblem = nil
+        } catch {
+            let reason = (error as? KeychainError)?.reason ?? "unknown error"
+            hasS3AccessKey = nil
+            s3AccessKeyProblem = "Could not read the Amazon S3 access key from the Keychain: \(reason) Unlock your login keychain, then open Svalbard again."
+            logger.error("Could not read the S3 access key's Keychain item: \(reason, privacy: .public)")
+        }
     }
 
     func plan(_ id: UUID) -> BackupPlan? { plans.first { $0.id == id } }
