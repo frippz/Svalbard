@@ -56,12 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }()
 
-    /// Nothing creates an operation yet: backup sets come with #51 and #54.
+    /// Nothing creates an operation yet: scheduled backups come with #54.
     @ObservationIgnored private lazy var operations = OperationRunner(
         store: .app,
-        repositories: { _ in throw NoBackupSets() },
+        repositories: { try await BackupSets.app.repository(at: $0) },
         onProblems: { [weak self] problems in Task { @MainActor in self?.status.problems = problems } })
-    private struct NoBackupSets: Error {}
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before the app shows in the Dock; a window brings it there.
