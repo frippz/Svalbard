@@ -150,7 +150,7 @@ Asking again before that date moved it on by a day, without a new wait.
 The bill for 15 to 21 December, read from Cost Explorer on 21 December, in
 USD:
 
-| | Cost |
+| Item | Cost |
 | --- | --- |
 | Retrieval, per GB: 760 MiB at Standard, 256 MiB at Bulk | 0.0191 |
 | Retrieval requests: 83 Standard, 32 Bulk | 0.0109 |
@@ -167,8 +167,9 @@ The retrieval charge per GB matches the data restored, once. The request
 counts match too: 48 packs retrieved at Standard plus 35 copies extended, the
 4 of the one-file restore when the whole restore began and 31 when `check`
 began; 16 at Bulk plus their 16 extensions by the second `restore bulk all`.
-So no rerun asked again for a pack still on its way, which step 6 could only
-call **Documented**, and an extension costs a request but no retrieval.
+So an extension costs a request but no retrieval. Whether a rerun asked again
+for packs still on their way, as step 6 leaves open, the bill cannot show: S3
+refuses such a request, and whether a refused request is billed is not known.
 
 ## Limitations
 
