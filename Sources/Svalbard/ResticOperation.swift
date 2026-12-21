@@ -38,12 +38,16 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
     var currentRun: ResticProcess?
     var cancelRequested = false
     var lastError: Failure?
+    /// The backup set a backup is for. `nil` for other operations, and in a
+    /// file saved before backups were scheduled.
+    var backupSet: UUID?
 
-    init(command: ResticCommand, repository: String, savedAt: Date) {
+    init(command: ResticCommand, repository: String, savedAt: Date, backupSet: UUID? = nil) {
         id = UUID()
         self.command = command
         self.repository = repository
         self.savedAt = savedAt
+        self.backupSet = backupSet
     }
 }
 
@@ -56,8 +60,8 @@ extension ResticOperation {
     }
 
     /// What follows a run: docs/backup-runner.md#a-backup-run. A stale lock is
-    /// retried like any failure until it can be cleared (#52), and the next
-    /// scheduled backup after the last retry is #54's.
+    /// retried like any failure until it can be cleared (#52). After the last
+    /// retry a backup waits for its next scheduled time: `BackupScheduler`.
     ///
     /// - Parameter failedRuns: those before this one.
     static func next(after outcome: ResticOutcome, failedRuns: Int, cancelRequested: Bool, now: Date) -> Next {

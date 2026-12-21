@@ -97,12 +97,10 @@ private struct PlanDetailView: View {
                     Label(folder, systemImage: "folder").textSelection(.enabled)
                 }
             }
+            ForEach(library.backupSets(of: plan)) { set in
+                BackupSetSection(library: library, backupSet: set)
+            }
             Section {
-                ForEach(library.backupSets(of: plan)) { set in
-                    LabeledContent(library.destination(set.destinationID)?.name ?? "Unknown destination") {
-                        Text(set.repository).textSelection(.enabled).truncationMode(.middle)
-                    }
-                }
                 if let creating = library.creating, creating.plan == plan.id {
                     LabeledContent(library.destination(creating.destination)?.name ?? "Unknown destination") {
                         HStack {
@@ -121,6 +119,13 @@ private struct PlanDetailView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(plan.name)
+        // Backups start and end on their own.
+        .task {
+            while !Task.isCancelled {
+                await library.refreshBackups()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         .toolbar {
             ToolbarItem {
                 Button("Edit…") { isEditing = true }
@@ -179,6 +184,99 @@ private struct PlanDetailView: View {
             case false?: await library.createBackupSet(plan: plan, destination: destination, newPassword: nil)
             case nil: break // The library shows the Keychain failure.
             }
+        }
+    }
+}
+
+/// One backup set: where it is, its schedule and how its backups went.
+private struct BackupSetSection: View {
+    let library: BackupLibrary
+    let backupSet: BackupSet
+
+    var body: some View {
+        Section(library.destination(backupSet.destinationID)?.name ?? "Unknown destination") {
+            LabeledContent("Repository") {
+                Text(backupSet.repository).textSelection(.enabled).truncationMode(.middle)
+            }
+            Picker("Back Up", selection: choice) {
+                Text("Manually").tag(ScheduleChoice.manual)
+                ForEach(BackupSchedule.intervals, id: \.self) { hours in
+                    Text(hours == 1 ? "Every Hour" : "Every \(hours) Hours").tag(ScheduleChoice.every(hours))
+                }
+                Text("Daily").tag(ScheduleChoice.daily)
+            }
+            .accessibilityIdentifier("backupSchedule")
+            if case .daily(let hour, let minute) = schedule {
+                DatePicker("At", selection: dailyTime(hour: hour, minute: minute), displayedComponents: .hourAndMinute)
+            }
+            LabeledContent("Last Backup", value: lastBackup)
+            LabeledContent("Next Backup", value: nextBackup)
+            HStack {
+                Spacer()
+                Button("Back Up Now") { Task { await library.backUpNow(backupSet) } }
+                    .disabled(library.isBackingUp(backupSet))
+            }
+        }
+    }
+
+    private var schedule: BackupSchedule { backupSet.schedule ?? .manual }
+
+    /// The picker's choice, without the daily time, so changing the time
+    /// does not change the picker.
+    private enum ScheduleChoice: Hashable {
+        case manual, every(Int), daily
+    }
+
+    private var choice: Binding<ScheduleChoice> {
+        Binding {
+            switch schedule {
+            case .manual: .manual
+            case .every(let hours): .every(hours)
+            case .daily: .daily
+            }
+        } set: { choice in
+            let new: BackupSchedule = switch choice {
+            case .manual: .manual
+            case .every(let hours): .every(hours: hours)
+            // A time the Mac is often awake, since Svalbard does not wake it.
+            case .daily: .daily(hour: 12, minute: 0)
+            }
+            guard choice != self.choice.wrappedValue else { return }
+            Task { await library.setSchedule(new, of: backupSet) }
+        }
+    }
+
+    private func dailyTime(hour: Int, minute: Int) -> Binding<Date> {
+        Binding {
+            Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: .now) ?? .now
+        } set: { date in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            let new = BackupSchedule.daily(hour: parts.hour ?? hour, minute: parts.minute ?? minute)
+            guard new != schedule else { return }
+            Task { await library.setSchedule(new, of: backupSet) }
+        }
+    }
+
+    private var lastBackup: String {
+        guard let last = library.backups.lastBackups[backupSet.id] else { return "Never" }
+        let how = switch last.state {
+        case .finished: "ended"
+        case .incomplete: "incomplete"
+        case .failed: "failed"
+        case .cancelled: "cancelled"
+        case .pending: "running"
+        }
+        return "\(last.endedAt.formatted(date: .abbreviated, time: .shortened)), \(how)"
+    }
+
+    private var nextBackup: String {
+        switch library.backups.next(of: backupSet, now: .now, calendar: .current) {
+        case .backingUp: "Backing up now"
+        case .retrying(let date): "Trying again at \(date.formatted(date: .omitted, time: .shortened))"
+        case .manual: "When you choose Back Up Now"
+        case .at(let date): date.formatted(date: .abbreviated, time: .shortened)
+        case .due(nil): "Due now"
+        case .due(let since?): "Due for \((since..<max(since, .now)).formatted(.components(style: .wide, fields: [.day, .hour, .minute])))"
         }
     }
 }

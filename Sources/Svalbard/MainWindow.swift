@@ -2,7 +2,7 @@ import SwiftUI
 
 struct MainWindow: View {
     @State private var selection: SidebarItem? = .backupPlans
-    @State private var library = BackupLibrary()
+    @State private var library = BackupLibrary(scheduler: AppDelegate.shared?.scheduler)
 
     var body: some View {
         NavigationSplitView {

@@ -53,6 +53,40 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Holiday Photos"].firstMatch.waitForExistence(timeout: 10))
     }
 
+    /// A backup set saved in the test's own data folder, since creating one
+    /// needs the open panel and restic. A backup that ended just now keeps
+    /// the new schedule from starting one.
+    @MainActor
+    func testTheScheduleChosenForABackupSetIsSaved() throws {
+        let plan = UUID(), destination = UUID(), set = UUID()
+        func write(_ folder: String, _ id: UUID, _ json: String) throws {
+            let url = dataFolder.appending(path: folder)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data(json.utf8).write(to: url.appending(path: "\(id.uuidString).json"))
+        }
+        let disk = dataFolder.appending(path: "disk").path
+        try write("Backup Plans", plan, #"{"id":"\#(plan)","name":"Scans","folders":["/nonexistent-svalbard-ui-test"]}"#)
+        try write("Destinations", destination, #"{"id":"\#(destination)","name":"Test Disk","kind":{"folder":{"path":"\#(disk)"}}}"#)
+        try write("Backup Sets", set, #"{"id":"\#(set)","planID":"\#(plan)","destinationID":"\#(destination)","repository":"\#(disk)/Scans","repositoryID":"abc"}"#)
+        let now = ISO8601DateFormatter().string(from: .now)
+        try write("Last Backups", set, #"{"id":"\#(set)","endedAt":"\#(now)","state":"finished"}"#)
+
+        let app = launchWithOwnData()
+        app.descendants(matching: .any)["sidebar.backupPlans"].firstMatch.click()
+        app.descendants(matching: .any)["Scans"].firstMatch.click()
+        let schedule = app.popUpButtons["backupSchedule"]
+        XCTAssertTrue(schedule.waitForExistence(timeout: 10))
+        XCTAssertEqual(schedule.value as? String, "Manually")
+        schedule.click()
+        app.menuItems["Every 12 Hours"].click()
+
+        let file = dataFolder.appending(path: "Backup Sets/\(set.uuidString).json")
+        let saved = expectation(for: NSPredicate { _, _ in
+            (try? String(contentsOf: file, encoding: .utf8))?.contains(#""hours" : 12"#) == true
+        }, evaluatedWith: nil)
+        wait(for: [saved], timeout: 10)
+    }
+
     /// Opens Settings only; it never saves or removes, since the app under
     /// test uses the developer's own Keychain item.
     @MainActor
@@ -79,7 +113,7 @@ final class LaunchTests: XCTestCase {
     @MainActor
     func testGeneralSettingsHasTheStartAtLoginSwitch() {
         let app = XCUIApplication()
-        app.launchArguments = ["--open-settings"]
+        app.launchArguments = ["--open-settings", "--data-folder", dataFolder.path]
         app.launch()
         app.buttons["General"].firstMatch.click()
         XCTAssertTrue(app.switches["startAtLogin"].waitForExistence(timeout: 10))
@@ -89,7 +123,7 @@ final class LaunchTests: XCTestCase {
     @MainActor
     func testStartedByLaunchdShowsOnlyTheMenuBarExtra() {
         let app = XCUIApplication()
-        app.launchArguments = ["--launch-agent"]
+        app.launchArguments = ["--launch-agent", "--data-folder", dataFolder.path]
         app.launch()
         let extra = app.statusItems["Svalbard"]
         XCTAssertTrue(extra.waitForExistence(timeout: 10))
@@ -107,7 +141,7 @@ final class LaunchTests: XCTestCase {
     @MainActor
     func testOpeningTheWindowlessAppAgainShowsTheMainWindow() async throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--launch-agent"]
+        app.launchArguments = ["--launch-agent", "--data-folder", dataFolder.path]
         app.launch()
         XCTAssertTrue(app.statusItems["Svalbard"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.windows.firstMatch.exists)
@@ -123,6 +157,7 @@ final class LaunchTests: XCTestCase {
     @MainActor
     func testMenuBarExtraOutlivesTheMainWindowAndReopensIt() {
         let app = XCUIApplication()
+        app.launchArguments = ["--data-folder", dataFolder.path]
         app.launch()
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
@@ -163,7 +198,7 @@ final class LaunchTests: XCTestCase {
     @MainActor
     func testMenuBarExtraShowsEverySectionOfTheSampleStatus() {
         let app = XCUIApplication()
-        app.launchArguments = ["--sample-menu-bar-status"]
+        app.launchArguments = ["--sample-menu-bar-status", "--data-folder", dataFolder.path]
         app.launch()
         let extra = app.statusItems["Svalbard, needs attention"]
         XCTAssertTrue(extra.waitForExistence(timeout: 10))
@@ -177,6 +212,7 @@ final class LaunchTests: XCTestCase {
     @MainActor
     func testCommandQClosesEveryWindowAndLeavesTheMenuBarExtra() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["--data-folder", dataFolder.path]
         app.launch()
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
@@ -208,6 +244,7 @@ final class LaunchTests: XCTestCase {
     @MainActor
     func testQuitSvalbardInTheMenuBarMenuEndsTheApp() {
         let app = XCUIApplication()
+        app.launchArguments = ["--data-folder", dataFolder.path]
         app.launch()
         let extra = app.statusItems["Svalbard"]
         XCTAssertTrue(extra.waitForExistence(timeout: 10))
