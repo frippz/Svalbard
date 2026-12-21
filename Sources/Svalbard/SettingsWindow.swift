@@ -35,7 +35,7 @@ struct S3AccessKeyView: View {
             } header: {
                 Text("Amazon S3 Access Key")
             } footer: {
-                Text("Use the access key of an IAM user that can reach only your backup bucket. It is stored in your Keychain. Svalbard does not use it yet.")
+                Text("Use the access key of an IAM user that can reach only your backup bucket. It is stored in your Keychain. Backups at Amazon S3 destinations use it.")
                     .foregroundStyle(.secondary)
             }
         }

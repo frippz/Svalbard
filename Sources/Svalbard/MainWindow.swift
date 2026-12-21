@@ -2,8 +2,7 @@ import SwiftUI
 
 struct MainWindow: View {
     @State private var selection: SidebarItem? = .backupPlans
-    @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.general
-    @Environment(\.openSettings) private var openSettings
+    @State private var library = BackupLibrary()
 
     var body: some View {
         NavigationSplitView {
@@ -14,23 +13,22 @@ struct MainWindow: View {
             .navigationSplitViewColumnWidth(min: 180, ideal: 220)
         } detail: {
             // The selection is optional, so the detail needs a fallback.
-            let item = selection ?? .backupPlans
-            ContentUnavailableView {
-                Label(item.emptyTitle, systemImage: item.symbol)
-            } description: {
-                Text(item.emptyDescription)
-            } actions: {
-                if item == .destinations {
-                    Button("Open Settings…") {
-                        settingsTab = .destinations
-                        openSettings()
-                    }
-                    .accessibilityIdentifier("openSettings")
+            switch selection ?? .backupPlans {
+            case .backupPlans:
+                BackupPlansView(library: library)
+            case .destinations:
+                DestinationsView(library: library)
+            case let item:
+                ContentUnavailableView {
+                    Label(item.emptyTitle, systemImage: item.symbol)
+                } description: {
+                    Text(item.emptyDescription)
                 }
+                .navigationTitle(item.title)
             }
-            .navigationTitle(item.title)
         }
         .frame(minWidth: 640, minHeight: 400)
+        .task { await library.load() }
     }
 }
 

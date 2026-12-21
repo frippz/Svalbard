@@ -1,0 +1,187 @@
+import Foundation
+import Observation
+import OSLog
+
+/// The saved backup plans, destinations and backup sets, as the main window
+/// shows and changes them.
+@MainActor @Observable
+final class BackupLibrary {
+    /// What went wrong, for an alert.
+    struct Failure: Equatable {
+        var message: String
+        /// The fix is in Settings, such as a missing S3 access key.
+        var opensSettings = false
+    }
+
+    private(set) var plans: [BackupPlan] = []
+    private(set) var destinations: [Destination] = []
+    private(set) var backupSets: [BackupSet] = []
+    /// Saved files that could not be read, for each section to report.
+    private(set) var unreadablePlans: [URL] = []
+    private(set) var unreadableDestinations: [URL] = []
+    private(set) var unreadableBackupSets: [URL] = []
+    private(set) var isLoaded = false
+    /// `nil` until read, or when the Keychain could not be read.
+    private(set) var hasS3AccessKey: Bool?
+    /// The plan and destination whose backup set is being created. One at a
+    /// time, since the user waits for each.
+    private(set) var creating: (plan: UUID, destination: UUID)?
+    var failure: Failure?
+
+    @ObservationIgnored private let planStore: BackupPlanStore
+    @ObservationIgnored private let destinationStore: DestinationStore
+    @ObservationIgnored private let sets: BackupSets
+    @ObservationIgnored private let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "backup-sets")
+
+    init(plans: BackupPlanStore = .app, destinations: DestinationStore = .app, sets: BackupSets = .app) {
+        planStore = plans
+        destinationStore = destinations
+        self.sets = sets
+    }
+
+    var isCreating: Bool { creating != nil }
+
+    func load() async {
+        let (plans, destinations, sets) = await (Self.loadAll(planStore), Self.loadAll(destinationStore), Self.loadAll(self.sets.store))
+        self.plans = plans.items.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        self.destinations = destinations.items.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        backupSets = sets.items
+        unreadablePlans = plans.unreadable
+        unreadableDestinations = destinations.unreadable
+        unreadableBackupSets = sets.unreadable
+        for file in plans.unreadable + destinations.unreadable + sets.unreadable {
+            logger.error("Could not read \(file.path, privacy: .public)")
+        }
+        hasS3AccessKey = try? await self.sets.s3AccessKeys.savedID() != nil
+        isLoaded = true
+    }
+
+    func plan(_ id: UUID) -> BackupPlan? { plans.first { $0.id == id } }
+    func destination(_ id: UUID) -> Destination? { destinations.first { $0.id == id } }
+    func backupSets(of plan: BackupPlan) -> [BackupSet] { backupSets.filter { $0.planID == plan.id } }
+    func isUsed(_ destination: Destination) -> Bool { backupSets.contains { $0.destinationID == destination.id } }
+
+    /// The destinations the plan does not back up to yet.
+    func destinations(addableTo plan: BackupPlan) -> [Destination] {
+        let used = Set(backupSets(of: plan).map(\.destinationID))
+        return destinations.filter { !used.contains($0.id) }
+    }
+
+    /// Adds or replaces the plan. Returns whether it was saved.
+    func save(_ plan: BackupPlan) async -> Bool {
+        var plan = plan
+        plan.name = plan.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plan.name.isEmpty else {
+            failure = Failure(message: "Give the backup plan a name.")
+            return false
+        }
+        do {
+            try await Self.save(plan, to: planStore)
+        } catch {
+            failure = report("The backup plan \u{201C}\(plan.name)\u{201D} was not saved.", error)
+            return false
+        }
+        logger.notice("Backup plan \(plan.id, privacy: .public) saved with \(plan.folders.count, privacy: .public) folders")
+        await load()
+        return true
+    }
+
+    /// Adds or replaces the destination. Its location cannot change once a
+    /// backup set uses it, since that set's repository stays where it is.
+    func save(_ destination: Destination) async -> Bool {
+        var destination = destination
+        destination.name = destination.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let problem = destination.problem {
+            failure = Failure(message: problem.localizedDescription)
+            return false
+        }
+        if let saved = self.destination(destination.id), isUsed(saved), saved.kind != destination.kind {
+            failure = Failure(message: "A backup set uses this destination, so its location cannot change.")
+            return false
+        }
+        do {
+            try await Self.save(destination, to: destinationStore)
+        } catch {
+            failure = report("The destination \u{201C}\(destination.name)\u{201D} was not saved.", error)
+            return false
+        }
+        logger.notice("Destination \(destination.id, privacy: .public) saved")
+        await load()
+        return true
+    }
+
+    /// Whether the first backup set must ask for the encryption password;
+    /// `nil` when the Keychain could not be read, which sets `failure`.
+    func needsPassword() async -> Bool? {
+        do {
+            return try await sets.passwords.load() == nil
+        } catch {
+            let reason = (error as? KeychainError)?.reason ?? "unknown error"
+            failure = Failure(message: BackupSetError.keychain(reason: reason).localizedDescription)
+            logger.error("Could not read the encryption password's Keychain item: \(reason, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// Creates the plan's backup set at the destination. `BackupSets` logs
+    /// every failure; this shows it.
+    func createBackupSet(plan: BackupPlan, destination: Destination, newPassword: BackupSets.NewPassword?) async {
+        guard creating == nil else { return }
+        creating = (plan.id, destination.id)
+        defer { creating = nil }
+        do {
+            _ = try await sets.create(plan: plan, destination: destination, newPassword: newPassword)
+        } catch let error as BackupSetError {
+            failure = Failure(message: error.localizedDescription, opensSettings: error == .noS3AccessKey)
+        } catch {
+            failure = Failure(message: error.localizedDescription)
+        }
+        await load()
+    }
+
+    private func report(_ what: String, _ error: any Error) -> Failure {
+        logger.error("\(what, privacy: .public) \(error.localizedDescription, privacy: .public)")
+        return Failure(message: "\(what) \(error.localizedDescription) No backup was changed. Try again.")
+    }
+
+    /// Off the main actor: the files are small, but still disk I/O.
+    @concurrent private static func loadAll<Item: Codable & Identifiable<UUID> & Sendable>(_ store: JSONFileStore<Item>) async -> (items: [Item], unreadable: [URL]) {
+        store.loadAll()
+    }
+
+    @concurrent private static func save<Item: Codable & Identifiable<UUID> & Sendable>(_ item: Item, to store: JSONFileStore<Item>) async throws {
+        try store.save(item)
+    }
+}
+
+/// The encryption password the user types for the first backup set, and
+/// whether it may be used.
+@MainActor @Observable
+final class PasswordEntry {
+    var password = ""
+    var confirmation = ""
+    /// "I saved a copy somewhere other than this Mac":
+    /// docs/backup-runner.md#credentials.
+    var copySaved = false
+
+    /// What still keeps the password from being used.
+    var problem: String? {
+        if password.count < BackupSets.minimumPasswordLength {
+            return "Use at least \(BackupSets.minimumPasswordLength) characters."
+        }
+        if confirmation != password { return "The two passwords are not the same." }
+        if !copySaved { return "Save a copy of the password somewhere other than this Mac, then confirm it." }
+        return nil
+    }
+
+    var newPassword: BackupSets.NewPassword? {
+        problem == nil ? BackupSets.NewPassword(password: password, copySaved: copySaved) : nil
+    }
+
+    /// Drops what was typed, so the password does not outlive its sheet.
+    func clear() {
+        password = ""
+        confirmation = ""
+        copySaved = false
+    }
+}
