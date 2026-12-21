@@ -9,6 +9,8 @@ enum ResticMessage: Equatable, Sendable {
     case summary(BackupSummary)
     /// Why restic is about to exit with an error.
     case exitError(code: Int32, message: String)
+    /// `init` created the repository with this ID (seen with restic 0.20.0).
+    case initialized(repositoryID: String)
 
     /// `nil` for anything else. `check` has a `summary` and an `error` with other
     /// fields, so a backup's messages are read for a backup only:
@@ -31,6 +33,9 @@ enum ResticMessage: Equatable, Sendable {
         case ("summary", true):
             guard let summary = decode(BackupSummary.self) else { return nil }
             self = .summary(summary)
+        case ("initialized", false) where command.name == "init":
+            guard let initialized = decode(Initialized.self) else { return nil }
+            self = .initialized(repositoryID: initialized.id)
         default:
             return nil
         }
@@ -38,6 +43,7 @@ enum ResticMessage: Equatable, Sendable {
 
     private struct Kind: Decodable { var messageType: String }
     private struct ExitError: Decodable { var code: Int32; var message: String }
+    private struct Initialized: Decodable { var id: String }
     private struct BackupErrorLine: Decodable {
         struct Detail: Decodable { var message: String }
         var item: String?

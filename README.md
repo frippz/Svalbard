@@ -7,9 +7,10 @@ Vault.
 **Status:** an app shell. It has a main window with empty views and a menu
 bar extra that says no backups are set up. Settings can store an Amazon S3
 access key in the Keychain and make Svalbard start at login. The app contains
-[restic](docs/adr/0002-restic-engine.md) and code that runs it and resumes or
-retries saved operations, but nothing creates an operation yet: nothing backs
-up, and nothing uses the key. Technical feasibility research is tracked in the
+[restic](docs/adr/0002-restic-engine.md) and code that runs it, resumes or
+retries saved operations, and creates a backup set's repository with an
+encryption password kept in the Keychain. Nothing in the app calls that code
+yet: nothing backs up, and nothing uses the key. Technical feasibility research is tracked in the
 [feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
 what Svalbard is meant to become is in the [product scope](docs/scope.md).
 

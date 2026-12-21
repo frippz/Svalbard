@@ -100,7 +100,7 @@ struct OperationStoreTests {
     @Test func savesAndLoadsWithoutSecretsAndReportsWhatItCannotRead() async throws {
         try await withFolder { folder in
             let store = OperationStore(folder: folder.appending(path: "operations"))
-            #expect(store.loadAll().operations.isEmpty)
+            #expect(store.loadAll().items.isEmpty)
             #expect(store.loadAll().unreadable.isEmpty)
 
             var operation = ResticOperation(command: ResticCommand(name: "backup", arguments: ["/x"]), repository: "/r", savedAt: start)
@@ -111,12 +111,12 @@ struct OperationStoreTests {
             try Data("{".utf8).write(to: broken)
 
             let loaded = store.loadAll()
-            #expect(loaded.operations == [operation])
+            #expect(loaded.items == [operation])
             #expect(loaded.unreadable.map(\.lastPathComponent) == ["broken.json"])
             #expect(FileManager.default.fileExists(atPath: broken.path))
 
             try store.remove(operation.id)
-            #expect(store.loadAll().operations.isEmpty)
+            #expect(store.loadAll().items.isEmpty)
         }
     }
 }
@@ -192,7 +192,7 @@ struct OperationRunnerTests {
             #expect(!seen.contains("the password"))
             // Finished, so nothing is left.
             #expect(await runner.all().isEmpty)
-            #expect(setup.store.loadAll().operations.isEmpty)
+            #expect(setup.store.loadAll().items.isEmpty)
         }
     }
 
@@ -205,11 +205,11 @@ struct OperationRunnerTests {
             let id = try await first.add(backup, to: "/r")
             try await setup.waitFor("started")
             // The process is saved as soon as it has started.
-            while setup.store.loadAll().operations.first?.currentRun == nil {
+            while setup.store.loadAll().items.first?.currentRun == nil {
                 try await Task.sleep(for: .milliseconds(20))
             }
             await first.stop()
-            let saved = try #require(setup.store.loadAll().operations.first)
+            let saved = try #require(setup.store.loadAll().items.first)
             #expect(saved.id == id)
             #expect(saved.state == .pending)
             #expect(saved.failedRuns == 0)
@@ -220,7 +220,7 @@ struct OperationRunnerTests {
             await second.start()
             await second.idle()
             #expect(setup.read("runs") == "run\n")
-            #expect(setup.store.loadAll().operations.isEmpty)
+            #expect(setup.store.loadAll().items.isEmpty)
         }
     }
 
@@ -249,7 +249,7 @@ struct OperationRunnerTests {
                 await runner.idle()
             }
             #expect(setup.read("runs") == String(repeating: "run\n", count: 4))
-            let ended = try #require(setup.store.loadAll().operations.first)
+            let ended = try #require(setup.store.loadAll().items.first)
             #expect(ended.state == .failed)
             #expect(ended.failedRuns == 4)
             #expect(ended.nextRun == nil)
@@ -301,7 +301,7 @@ struct OperationRunnerTests {
             await runner.idle()
             #expect(setup.read("runs") == "run\n")
             #expect(await runner.all().isEmpty)
-            #expect(setup.store.loadAll().operations.isEmpty)
+            #expect(setup.store.loadAll().items.isEmpty)
             #expect(setup.problems.list.isEmpty)
         }
     }
@@ -346,12 +346,12 @@ struct OperationRunnerTests {
             await runner.start()
             try await runner.add(backup, to: "/r")
             try await setup.waitFor("started")
-            while setup.store.loadAll().operations.first?.currentRun == nil {
+            while setup.store.loadAll().items.first?.currentRun == nil {
                 try await Task.sleep(for: .milliseconds(20))
             }
             await runner.start()
             try await Task.sleep(for: .milliseconds(300))
-            let saved = setup.store.loadAll().operations.first
+            let saved = setup.store.loadAll().items.first
             #expect(saved?.failedRuns == 0)
             #expect(saved?.currentRun != nil)
             await runner.stop()

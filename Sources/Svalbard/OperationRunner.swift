@@ -47,7 +47,7 @@ actor OperationRunner {
         for file in unreadable {
             Self.logger.error("Svalbard could not read the saved operation \(file.path, privacy: .public); it is left as it is")
         }
-        var operations = loaded.operations
+        var operations = loaded.items
         for index in operations.indices where operations[index].state == .pending {
             if let run = operations[index].currentRun {
                 await Self.stopLeftover(run, of: restic)

@@ -12,90 +12,37 @@ protocol S3AccessKeyStore: Sendable {
     func remove() async throws
 }
 
-struct KeychainError: Error, Equatable {
-    var status: OSStatus
-
-    /// The system's text for the status. It is made from the status alone, so
-    /// it cannot contain an item's values.
-    var reason: String {
-        SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status)"
-    }
-}
-
 /// Stores the key as one generic password: the account is the key's ID and
 /// the password its secret. An actor, so Keychain calls, which can wait on a
 /// system prompt, never run on the main actor.
-///
-/// Uses the file-based login keychain, which does not sync through iCloud.
-/// The data protection keychain needs an entitlement authorized by a
-/// provisioning profile, which ad-hoc signing does not have:
-/// https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains
 actor KeychainS3AccessKeyStore: S3AccessKeyStore {
     /// The item's name in Keychain Access.
     static let label = "Svalbard S3 access key"
 
-    private let service: String
+    private let item: KeychainItem
 
     init(service: String = "se.frodlund.Svalbard.s3-access-key") {
-        self.service = service
+        item = KeychainItem(service: service)
     }
 
     func savedID() throws -> String? {
         // Settings needs no secret, and reading attributes alone brought up
         // no prompt for another build's item on macOS 27.3 (a manual check;
         // unverified as a guarantee).
-        try item(returning: kSecReturnAttributes).map(id(of:))
+        try item.read(withPassword: false)?.account
     }
 
     func load() throws -> S3AccessKey? {
-        guard let item = try item(returning: kSecReturnAttributes, kSecReturnData) else { return nil }
-        guard let data = item[kSecValueData] as? Data,
-              let secret = String(data: data, encoding: .utf8)
-        else { throw KeychainError(status: errSecDecode) }
-        return S3AccessKey(id: try id(of: item), secret: secret)
+        guard let (id, data) = try item.read(withPassword: true) else { return nil }
+        guard let data, let secret = String(data: data, encoding: .utf8) else { throw KeychainError(status: errSecDecode) }
+        return S3AccessKey(id: id, secret: secret)
     }
 
     func save(_ key: S3AccessKey) throws {
-        let values: [CFString: Any] = [
-            kSecAttrAccount: key.id,
-            kSecValueData: Data(key.secret.utf8),
-        ]
-        // Update in place: deleting first would lose the old key whenever the
-        // add then failed.
-        let updated = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-        guard updated == errSecItemNotFound else { return try check(updated) }
-
-        var item = query.merging(values) { $1 }
-        item[kSecAttrLabel] = Self.label
-        try check(SecItemAdd(item as CFDictionary, nil))
+        try item.replace(account: key.id, password: Data(key.secret.utf8), label: Self.label)
     }
 
     func remove() throws {
-        let status = SecItemDelete(query as CFDictionary)
-        if status != errSecItemNotFound { try check(status) }
-    }
-
-    private var query: [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: service]
-    }
-
-    private func item(returning parts: CFString...) throws -> [CFString: Any]? {
-        var request = query
-        for part in parts { request[part] = true }
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        try check(status)
-        guard let item = result as? [CFString: Any] else { throw KeychainError(status: errSecDecode) }
-        return item
-    }
-
-    private func id(of item: [CFString: Any]) throws -> String {
-        guard let id = item[kSecAttrAccount] as? String else { throw KeychainError(status: errSecDecode) }
-        return id
-    }
-
-    private func check(_ status: OSStatus) throws {
-        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        try item.remove()
     }
 }
