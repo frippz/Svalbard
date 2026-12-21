@@ -14,7 +14,9 @@ operation failed, and shows a failed or incomplete one in the menu bar. It
 retries exit 11 like any failure and confirms no snapshot. `BackupSets`
 creates a backup set's repository with `restic init`, after saving the
 [encryption password](#credentials), then saves the backup set with the
-repository ID; it reads both secrets for each run. Nothing in the app creates a backup set or an
+repository ID; it reads both secrets for each run. The main window creates
+backup plans, destinations and backup sets, each set's repository in a new
+folder of its own inside its destination. Nothing in the app creates an
 operation yet, and everything else here is planned. The design
 assumes restic 0.20.0, the engine [ADR 0002](adr/0002-restic-engine.md) chose.
 The runner lives in the app itself, which `launchd` starts, as

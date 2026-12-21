@@ -1,10 +1,26 @@
 import XCTest
 
 final class LaunchTests: XCTestCase {
+    /// A data folder of its own, so the developer's backup plans neither
+    /// change the test nor are changed by it.
+    private let dataFolder = FileManager.default.temporaryDirectory.appending(path: "SvalbardUITests-\(UUID().uuidString)")
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: dataFolder)
+        super.tearDown()
+    }
+
+    @MainActor
+    private func launchWithOwnData() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--data-folder", dataFolder.path]
+        app.launch()
+        return app
+    }
+
     @MainActor
     func testSidebarLeadsToEachEmptyState() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchWithOwnData()
         for (item, title) in [
             ("backupPlans", "No Backup Plans"),
             ("destinations", "No Destinations"),
@@ -20,10 +36,28 @@ final class LaunchTests: XCTestCase {
 
     /// Opens Settings only; it never saves or removes, since the app under
     /// test uses the developer's own Keychain item.
+    /// Saves only a plan's name: choosing folders needs the open panel.
+    @MainActor
+    func testAnAddedBackupPlanIsListedAfterARelaunch() {
+        var app = launchWithOwnData()
+        app.descendants(matching: .any)["sidebar.backupPlans"].firstMatch.click()
+        app.buttons["addBackupPlan"].firstMatch.click()
+        let name = app.textFields["planName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeText("Holiday Photos")
+        app.buttons["savePlan"].click()
+        XCTAssertTrue(app.staticTexts["Holiday Photos"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app = launchWithOwnData()
+        app.descendants(matching: .any)["sidebar.backupPlans"].firstMatch.click()
+        XCTAssertTrue(app.staticTexts["Holiday Photos"].waitForExistence(timeout: 10))
+    }
+
     @MainActor
     func testSettingsOpensFromTheMenuAndTheDestinationsView() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchWithOwnData()
         let header = app.staticTexts["Amazon S3 Access Key"]
 
         app.typeKey(",", modifierFlags: .command)
