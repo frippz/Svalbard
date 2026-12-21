@@ -34,8 +34,6 @@ final class LaunchTests: XCTestCase {
         }
     }
 
-    /// Opens Settings only; it never saves or removes, since the app under
-    /// test uses the developer's own Keychain item.
     /// Saves only a plan's name: choosing folders needs the open panel.
     @MainActor
     func testAnAddedBackupPlanIsListedAfterARelaunch() {
@@ -55,6 +53,8 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Holiday Photos"].firstMatch.waitForExistence(timeout: 10))
     }
 
+    /// Opens Settings only; it never saves or removes, since the app under
+    /// test uses the developer's own Keychain item.
     @MainActor
     func testSettingsOpensFromTheMenuAndTheDestinationsView() {
         let app = launchWithOwnData()

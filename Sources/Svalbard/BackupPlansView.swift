@@ -104,7 +104,7 @@ private struct PlanDetailView: View {
                     }
                 }
                 if let creating = library.creating, creating.plan == plan.id {
-                    LabeledContent(library.destination(creating.destination)?.name ?? "") {
+                    LabeledContent(library.destination(creating.destination)?.name ?? "Unknown destination") {
                         HStack {
                             ProgressView().controlSize(.small)
                             Text("Creating the repository…")
