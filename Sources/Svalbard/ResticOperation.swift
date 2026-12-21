@@ -1,0 +1,139 @@
+import Foundation
+
+/// One thing to finish against one repository, saved to disk before its first
+/// run, so it outlives the process: docs/backup-runner.md#shape. It never
+/// holds a secret; each run reads them afresh.
+struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
+    enum State: String, Codable, Sendable {
+        /// Waiting for its next run, or running.
+        case pending
+        case finished
+        /// A backup that could not read everything.
+        case incomplete
+        case failed
+        case cancelled
+
+        /// Shown to the user until it is dealt with.
+        var isProblem: Bool { self == .failed || self == .incomplete }
+    }
+
+    /// What the last failed run left to show.
+    struct Failure: Codable, Equatable, Sendable {
+        var outcome: ResticOutcome
+        var unreadable: [BackupError]
+        var errorText: String
+    }
+
+    let id: UUID
+    let command: ResticCommand
+    /// The repository's location, which is also where its secrets are found.
+    let repository: String
+    /// Operations for one repository run in this order.
+    let savedAt: Date
+    var state = State.pending
+    var failedRuns = 0
+    /// `nil`: as soon as its repository is free.
+    var nextRun: Date?
+    /// So that a restic left by a crashed Svalbard can be stopped.
+    var currentRun: ResticProcess?
+    var cancelRequested = false
+    var lastError: Failure?
+
+    init(command: ResticCommand, repository: String, savedAt: Date) {
+        id = UUID()
+        self.command = command
+        self.repository = repository
+        self.savedAt = savedAt
+    }
+}
+
+extension ResticOperation {
+    static let retryDelays: [TimeInterval] = [5 * 60, 15 * 60, 60 * 60]
+
+    enum Next: Equatable {
+        case end(State)
+        case retry(at: Date)
+    }
+
+    /// What follows a run: docs/backup-runner.md#a-backup-run. A stale lock is
+    /// retried like any failure until it can be cleared (#52), and the next
+    /// scheduled backup after the last retry is #54's.
+    ///
+    /// - Parameter failedRuns: those before this one.
+    static func next(after outcome: ResticOutcome, failedRuns: Int, cancelRequested: Bool, now: Date) -> Next {
+        if cancelRequested { return .end(.cancelled) }
+        switch outcome {
+        case .finished: return .end(.finished)
+        case .someFilesUnreadable: return .end(.incomplete)
+        // Only the user can fix these.
+        case .noRepository, .wrongPassword: return .end(.failed)
+        case .someSnapshotsNotRemoved, .locked, .cancelled, .failed:
+            guard failedRuns < retryDelays.count else { return .end(.failed) }
+            return .retry(at: now.addingTimeInterval(retryDelays[failedRuns]))
+        }
+    }
+
+    /// The reason a run gives when the Keychain refused a secret. Not the
+    /// Keychain's error, whose text could carry the secret.
+    static let secretsUnreadable = "the encryption password or S3 access key could not be read from the Keychain."
+
+    /// What the menu bar shows for an operation that ended badly: what
+    /// failed, what is at risk and what to do.
+    var problem: MenuBarStatus.Problem? {
+        guard let lastError, state.isProblem else { return nil }
+        let (what, risk): (String, String) = switch command.name {
+        case "backup": ("Backup", state == .incomplete
+            ? "These were not backed up:"
+            : "Changes since the last complete backup are not backed up.")
+        case "restore": ("Restore", "Files were not restored.")
+        case "check": ("Check", "The backup could not be verified.")
+        case "forget", "prune": ("Removal of Old Snapshots", "Old snapshots were kept; nothing was lost.")
+        default: ("restic \(command.name)", "")
+        }
+        let advice = switch lastError.outcome {
+        case .someFilesUnreadable: "Check that they exist and that Svalbard has Full Disk Access."
+        case .noRepository: "Check that the destination is connected and holds this backup."
+        case .wrongPassword: "Check the encryption password."
+        case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings and the encryption password."
+        default: "Svalbard tried \(failedRuns) times. Check the destination, then try again."
+        }
+        return MenuBarStatus.Problem(
+            title: state == .incomplete ? "\(what) Incomplete" : "\(what) Failed",
+            detail: [risk, lastError.summary, advice].filter { !$0.isEmpty }.joined(separator: "\n"),
+            action: "Show Details")
+    }
+}
+
+extension ResticOperation.Failure {
+    init(_ result: ResticResult) {
+        self.init(outcome: result.outcome, unreadable: result.errors, errorText: result.errorText)
+    }
+
+    /// Both what could not be read and restic's own text, since a source that
+    /// is missing is named only in the text: see
+    /// `ResticOutcome.someFilesUnreadable`.
+    var summary: String {
+        func shorten(_ lines: [String], _ more: String) -> [String] {
+            lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
+        }
+        let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
+        var text = errorText.split(separator: "\n").map(String.init)
+        // Otherwise nothing would say what failed.
+        if text.isEmpty, case .failed(let failure) = outcome {
+            let line = switch failure {
+            case .exit(let code): "restic ended with exit code \(code)."
+            case .signal(let signal): "restic was ended by signal \(signal)."
+            case .notStarted(let reason): "restic could not start: \(reason)"
+            }
+            text = [line]
+        }
+        return (shorten(files, "items") + shorten(text.map(Self.short), "lines")).joined(separator: "\n")
+    }
+
+    /// A menu does not wrap a line, and restic's can be long. Cut in the
+    /// middle, since restic gives the reason last, often after a long path.
+    /// The log keeps the whole line.
+    private static func short(_ line: String) -> String {
+        line.count <= 120 ? line : line.prefix(40) + "…" + line.suffix(79)
+    }
+}

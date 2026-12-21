@@ -1,7 +1,7 @@
 import Foundation
 import OSLog
 
-struct ResticCommand: Equatable, Sendable {
+struct ResticCommand: Codable, Equatable, Sendable {
     /// restic's name for it, such as `backup`.
     var name: String
     /// What follows the name. Never a secret: other processes can read it.
@@ -26,7 +26,7 @@ extension ResticRepository: CustomStringConvertible, CustomDebugStringConvertibl
 
 /// How a restic process ended. It repeats what restic said, which is not yet
 /// proof of a backup: see docs/backup-runner.md#a-backup-run.
-enum ResticOutcome: Equatable, Sendable {
+enum ResticOutcome: Codable, Equatable, Sendable {
     /// Exit 0. After a backup, the snapshot must still be confirmed.
     case finished
     /// A backup that left something out. Show both `ResticResult.errors` and
@@ -43,7 +43,7 @@ enum ResticOutcome: Equatable, Sendable {
     case cancelled
     case failed(Failure)
 
-    enum Failure: Equatable, Sendable {
+    enum Failure: Codable, Equatable, Sendable {
         case exit(Int32)
         case signal(Int32)
         case notStarted(reason: String)
@@ -87,14 +87,19 @@ struct ResticRunner: Sendable {
 
     /// Returns when restic has ended. Cancelling the task stops restic.
     ///
-    /// - Parameter onMessage: called with each message as it arrives, from two
-    ///   tasks at once: one reads stdout and the other stderr.
+    /// - Parameters:
+    ///   - onMessage: called with each message as it arrives, from two
+    ///     tasks at once: one reads stdout and the other stderr. Before
+    ///     `onStart`, so a trailing closure is this one.
+    ///   - onStart: awaited as soon as restic has started, unless it has
+    ///     already ended, so the caller can save which process it is.
     func run(
         _ command: ResticCommand,
         in repository: ResticRepository,
-        onMessage: @escaping @Sendable (ResticMessage) -> Void = { _ in }
+        onMessage: @escaping @Sendable (ResticMessage) -> Void = { _ in },
+        onStart: @Sendable (ResticProcess) async -> Void = { _ in }
     ) async -> ResticResult {
-        let result = await start(command, in: repository, onMessage: onMessage)
+        let result = await start(command, in: repository, onStart: onStart, onMessage: onMessage)
         log(result, of: command)
         return result
     }
@@ -102,6 +107,7 @@ struct ResticRunner: Sendable {
     private func start(
         _ command: ResticCommand,
         in repository: ResticRepository,
+        onStart: @Sendable (ResticProcess) async -> Void,
         onMessage: @escaping @Sendable (ResticMessage) -> Void
     ) async -> ResticResult {
         if Task.isCancelled { return ResticResult(outcome: .cancelled) }
@@ -125,6 +131,10 @@ struct ResticRunner: Sendable {
         // Both are read all the time, so a full pipe never makes restic wait.
         // Tasks of their own, so cancelling this one does not stop them.
         let out = PipeReader(stdout), err = PipeReader(stderr)
+        // After the readers, which keep the pipes from filling meanwhile.
+        if let started = ResticProcess.running(process.processIdentifier) {
+            await onStart(started.process)
+        }
         let reading = Task {
             var summary: BackupSummary?
             for await line in out.lines {

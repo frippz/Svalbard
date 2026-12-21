@@ -57,7 +57,7 @@ struct BackupStatus: Decodable, Equatable, Sendable {
 }
 
 /// Something a backup could not read.
-struct BackupError: Hashable, Sendable {
+struct BackupError: Codable, Hashable, Sendable {
     /// Usually the file's path:
     /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L285-L298
     var item: String
