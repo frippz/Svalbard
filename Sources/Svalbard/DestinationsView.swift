@@ -185,8 +185,21 @@ private struct DestinationEditor: View {
                         }
                     }
                 case .s3:
-                    TextField("Region", text: $region, prompt: Text("eu-north-1"))
-                        .disabled(!canMove)
+                    Picker("Region", selection: $region) {
+                        if region.isEmpty {
+                            Text("Choose a Region").tag("")
+                        } else if !S3Region.isListed(region) {
+                            Text(region).tag(region)
+                        }
+                        ForEach(S3Region.areas) { area in
+                            Section(area.name) {
+                                ForEach(area.regions) { listed in
+                                    Text("\(listed.name) (\(listed.code))").tag(listed.code)
+                                }
+                            }
+                        }
+                    }
+                    .disabled(!canMove)
                     TextField("Bucket", text: $bucket)
                         .disabled(!canMove)
                     TextField("Path in bucket", text: $path, prompt: Text("Optional"))
@@ -194,12 +207,12 @@ private struct DestinationEditor: View {
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(footer)
                     if let problem = destination.problem, problem != .noName {
-                        Text(problem.localizedDescription)
+                        ProblemText(problem.localizedDescription)
                     }
+                    Text(footer)
+                        .foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

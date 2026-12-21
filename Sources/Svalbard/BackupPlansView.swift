@@ -268,12 +268,12 @@ private struct PasswordSheet: View {
                 Text("Encryption Password")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Every backup is encrypted with this password, and it cannot be changed. Without it, your backups cannot be read, even by Svalbard: keep a copy in a password manager or on paper, somewhere other than this Mac.")
                     if let problem = entry.problem {
-                        Text(problem)
+                        ProblemText(problem)
                     }
+                    Text("Every backup is encrypted with this password, and it cannot be changed. Without it, your backups cannot be read, even by Svalbard: keep a copy in a password manager or on paper, somewhere other than this Mac.")
+                        .foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -288,6 +288,26 @@ private struct PasswordSheet: View {
                     .disabled(entry.newPassword == nil)
             }
         }
+    }
+}
+
+/// Why a sheet's confirm button is disabled. It leads the footer and has a
+/// warning sign, since in the footer's grey text it went unseen.
+struct ProblemText: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .symbolRenderingMode(.multicolor)
+        }
+        .accessibilityIdentifier("problem")
     }
 }
 
