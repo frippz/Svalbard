@@ -28,17 +28,22 @@ final class BackupLibrary {
     /// The plan and destination whose backup set is being created. One at a
     /// time, since the user waits for each.
     private(set) var creating: (plan: UUID, destination: UUID)?
+    /// How each backup set's backups went, and which are under way.
+    private(set) var backups = BackupScheduler.Status()
     var failure: Failure?
 
     @ObservationIgnored private let planStore: BackupPlanStore
     @ObservationIgnored private let destinationStore: DestinationStore
     @ObservationIgnored private let sets: BackupSets
+    /// `nil` where nothing runs backups, as in previews.
+    @ObservationIgnored private let scheduler: BackupScheduler?
     @ObservationIgnored private let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "backup-sets")
 
-    init(plans: BackupPlanStore = .app, destinations: DestinationStore = .app, sets: BackupSets = .app) {
+    init(plans: BackupPlanStore = .app, destinations: DestinationStore = .app, sets: BackupSets = .app, scheduler: BackupScheduler?) {
         planStore = plans
         destinationStore = destinations
         self.sets = sets
+        self.scheduler = scheduler
     }
 
     var isCreating: Bool { creating != nil }
@@ -55,7 +60,44 @@ final class BackupLibrary {
             logger.error("Could not read \(file.path, privacy: .public)")
         }
         await refreshS3AccessKey()
+        await refreshBackups()
         isLoaded = true
+    }
+
+    /// Backups start and end without the window, so it asks again while
+    /// shown.
+    func refreshBackups() async {
+        guard let scheduler else { return }
+        backups = await scheduler.status()
+    }
+
+    /// Saves the backup set's new schedule, which then decides when it is due.
+    func setSchedule(_ schedule: BackupSchedule, of backupSet: BackupSet) async {
+        var backupSet = backupSet
+        backupSet.schedule = schedule
+        do {
+            try await Self.save(backupSet, to: sets.store)
+        } catch {
+            failure = report("The schedule was not saved.", error)
+            return
+        }
+        logger.notice("Backup set \(backupSet.id, privacy: .public) scheduled \(String(describing: schedule), privacy: .public)")
+        await load()
+        await scheduler?.evaluate()
+    }
+
+    func backUpNow(_ backupSet: BackupSet) async {
+        do {
+            try await scheduler?.backUpNow(backupSet.id)
+        } catch {
+            // The scheduler logs it.
+            failure = Failure(message: "The backup was not started. \(error.localizedDescription)")
+        }
+        await refreshBackups()
+    }
+
+    func isBackingUp(_ backupSet: BackupSet) -> Bool {
+        backups.pending[backupSet.id] != nil
     }
 
     /// Settings can add or remove the key while the main window is open.

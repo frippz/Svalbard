@@ -13,6 +13,8 @@ struct BackupSet: Codable, Equatable, Sendable, Identifiable {
     /// The ID restic gave the repository, which tells it apart wherever it
     /// is reached: docs/backup-runner.md#a-backup-run.
     let repositoryID: String
+    /// `nil` in a file saved before schedules existed, which means manual.
+    var schedule: BackupSchedule?
 }
 
 /// Why a backup set was not created. No case carries a secret.

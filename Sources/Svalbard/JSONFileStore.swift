@@ -87,3 +87,7 @@ extension BackupPlanStore {
 extension DestinationStore {
     static var app: Self { app("Destinations") }
 }
+
+extension LastBackupStore {
+    static var app: Self { app("Last Backups") }
+}

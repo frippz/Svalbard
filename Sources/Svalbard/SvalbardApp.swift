@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 @main
 struct SvalbardApp: App {
@@ -56,11 +57,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }()
 
-    /// Nothing creates an operation yet: scheduled backups come with #54.
     @ObservationIgnored private lazy var operations = OperationRunner(
         store: .app,
         repositories: { try await BackupSets.app.repository(at: $0) },
-        onProblems: { [weak self] problems in Task { @MainActor in self?.status.problems = problems } })
+        onProblems: { [weak self] problems in Task { @MainActor in self?.operationProblems = problems } },
+        // At once, not on the main actor: the scheduler must record the end
+        // before the operation stops being pending.
+        onEnded: { [endedBackups] in endedBackups.scheduler?.ended($0) })
+
+    /// Made with the runner, which reports to it each backup that ends.
+    @ObservationIgnored private(set) lazy var scheduler = BackupScheduler(
+        operations: operations,
+        sets: .app, plans: .app, destinations: .app, lastBackups: .app,
+        onProblems: { [weak self] problems in Task { @MainActor in self?.scheduleProblems = problems } })
+
+    @ObservationIgnored private var operationProblems: [MenuBarStatus.Problem] = [] { didSet { showProblems() } }
+    @ObservationIgnored private var scheduleProblems: [MenuBarStatus.Problem] = [] { didSet { showProblems() } }
+
+    private func showProblems() {
+        status.problems = operationProblems + scheduleProblems
+    }
+
+    /// Where the runner reports a backup's end: the scheduler, which is made
+    /// after the runner since it needs it.
+    @ObservationIgnored private let endedBackups = EndedBackups()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before the app shows in the Dock; a window brings it there.
@@ -95,8 +115,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// instance that is ending, which could otherwise stop the restic of the
     /// instance that replaces it.
     func startOperations() {
-        guard !showsSample, !terminating else { return }
-        Task { await operations.start() }
+        // The unit tests' host is this app, on the developer's own data: it
+        // must never run their backups.
+        let isTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        guard !showsSample, !terminating, !isTestHost else { return }
+        let scheduler = scheduler
+        endedBackups.scheduler = scheduler
+        Task {
+            await operations.start()
+            await scheduler.start()
+        }
     }
 
     /// The one instance, which SwiftUI makes before any view; views cannot
@@ -112,9 +140,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Self.shared = self
     }
 
-    /// A retry that fell due during sleep starts now.
+    /// A retry or a backup that fell due during sleep starts now.
     @objc private func didWake(_ notification: Notification) {
-        Task { await operations.startDue() }
+        let scheduler = scheduler
+        Task {
+            await operations.startDue()
+            await scheduler.evaluate()
+        }
     }
 
     /// Stops restic before the app ends, leaving each operation to go on at
@@ -173,5 +205,14 @@ extension NSApplication {
     /// (https://developer.apple.com/documentation/appkit/nsapplication/activationpolicy-swift.enum/accessory).
     fileprivate func leaveDockIfNoWindowIsOpen() {
         if appWindows.isEmpty { setActivationPolicy(.accessory) }
+    }
+}
+
+/// Set once, before the operations start, and read from the runner.
+private final class EndedBackups: Sendable {
+    private let value = Mutex<BackupScheduler?>(nil)
+    var scheduler: BackupScheduler? {
+        get { value.withLock { $0 } }
+        set { value.withLock { $0 = newValue } }
     }
 }

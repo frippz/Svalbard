@@ -16,8 +16,13 @@ creates a backup set's repository with `restic init`, after saving the
 [encryption password](#credentials), then saves the backup set with the
 repository ID; it reads both secrets for each run. The main window creates
 backup plans, destinations and backup sets, each set's repository in a new
-folder of its own inside its destination. Nothing in the app creates an
-operation yet, and everything else here is planned. The design
+folder of its own inside its destination. `BackupScheduler` adds a
+`restic backup` operation when a backup set's schedule says it is due, or
+when the user chooses Back Up Now, as [Scheduling](#scheduling) says, except
+watching for a destination to become reachable and notifying the user. It
+records when each backup ended, and keeps the Mac from idle sleep while a
+backup runs. A backup that exits 0 has only ended: its snapshot is not yet
+confirmed. Everything else here is planned. The design
 assumes restic 0.20.0, the engine [ADR 0002](adr/0002-restic-engine.md) chose.
 The runner lives in the app itself, which `launchd` starts, as
 [ADR 0005](adr/0005-launch-agent.md) decides.

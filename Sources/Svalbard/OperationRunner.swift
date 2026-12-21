@@ -13,6 +13,8 @@ actor OperationRunner {
     private let repositories: Repositories
     private let now: @Sendable () -> Date
     private let onProblems: @Sendable ([MenuBarStatus.Problem]) -> Void
+    private let onEnded: @Sendable (ResticOperation) -> Void
+    private let keepAwake: KeepAwake
 
     private var operations: [ResticOperation.ID: ResticOperation] = [:]
     private var unreadable: [URL] = []
@@ -27,13 +29,17 @@ actor OperationRunner {
         restic: ResticRunner = ResticRunner(),
         repositories: @escaping Repositories,
         now: @escaping @Sendable () -> Date = Date.init,
-        onProblems: @escaping @Sendable ([MenuBarStatus.Problem]) -> Void = { _ in }
+        onProblems: @escaping @Sendable ([MenuBarStatus.Problem]) -> Void = { _ in },
+        onEnded: @escaping @Sendable (ResticOperation) -> Void = { _ in },
+        keepAwake: KeepAwake = .system
     ) {
         self.store = store
         self.restic = restic
         self.repositories = repositories
         self.now = now
         self.onProblems = onProblems
+        self.onEnded = onEnded
+        self.keepAwake = keepAwake
     }
 
     /// At launch: stops what a crashed Svalbard left running, then starts
@@ -54,7 +60,10 @@ actor OperationRunner {
                 operations[index].currentRun = nil
             }
             // A crash came between the user's cancel and its end.
-            if operations[index].cancelRequested { operations[index].state = .cancelled }
+            if operations[index].cancelRequested {
+                operations[index].state = .cancelled
+                onEnded(operations[index])
+            }
         }
         // Only now, so no run starts while a leftover is being stopped, not
         // even one added meanwhile.
@@ -70,8 +79,8 @@ actor OperationRunner {
     /// Saves the operation, and starts it when its repository is free. Throws
     /// when it cannot be saved, and then it never starts.
     @discardableResult
-    func add(_ command: ResticCommand, to repository: String) throws -> ResticOperation.ID {
-        let operation = ResticOperation(command: command, repository: repository, savedAt: now())
+    func add(_ command: ResticCommand, to repository: String, backupSet: BackupSet.ID? = nil) throws -> ResticOperation.ID {
+        let operation = ResticOperation(command: command, repository: repository, savedAt: now(), backupSet: backupSet)
         try store.save(operation)
         operations[operation.id] = operation
         Self.logger.notice("Operation \(operation.id, privacy: .public) saved: restic \(command.name, privacy: .public)")
@@ -93,6 +102,7 @@ actor OperationRunner {
         } else {
             operation.state = .cancelled
             operations[id] = operation
+            onEnded(operation)
             keep(operation)
         }
     }
@@ -141,8 +151,21 @@ actor OperationRunner {
         operations.values.sorted { $0.savedAt < $1.savedAt }
     }
 
+    /// The backup sets with a backup waiting or running, and when it runs
+    /// next.
+    func pendingBackups() -> [BackupSet.ID: Date?] {
+        var pending: [BackupSet.ID: Date?] = [:]
+        for operation in operations.values where operation.state == .pending {
+            if let set = operation.backupSet { pending[set] = operation.nextRun }
+        }
+        return pending
+    }
+
     private func run(_ id: ResticOperation.ID) async {
         guard let operation = operations[id] else { return }
+        // While data moves: docs/backup-runner.md#sleep-wake-and-quit.
+        let release = operation.command.isBackup ? keepAwake.hold("Backing up") : nil
+        defer { release?() }
         let result: ResticResult
         do {
             let repository = try await repositories(operation.repository)
@@ -185,6 +208,9 @@ actor OperationRunner {
         case .end(let state):
             operation.state = state
             operation.nextRun = nil
+            // Before `keep` can remove it, so it is never both gone and
+            // unrecorded.
+            defer { onEnded(operation) }
             if state.isProblem {
                 if state == .failed { operation.failedRuns += 1 }
                 operation.lastError = ResticOperation.Failure(result)
@@ -272,4 +298,22 @@ actor OperationRunner {
     }
 
     private static let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "operations")
+}
+
+/// Keeps the Mac from idle sleep until the returned closure is called.
+struct KeepAwake: Sendable {
+    var hold: @Sendable (_ reason: String) -> @Sendable () -> Void
+
+    /// Covers idle sleep only; closing the lid still sleeps (unverified):
+    /// https://developer.apple.com/documentation/foundation/processinfo/activityoptions/idlesystemsleepdisabled
+    static let system = KeepAwake { reason in
+        let activity = Activity(ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: reason))
+        return { ProcessInfo.processInfo.endActivity(activity.token) }
+    }
+
+    /// The token `beginActivity` returns, which `endActivity` only reads.
+    private final class Activity: @unchecked Sendable {
+        let token: any NSObjectProtocol
+        init(_ token: any NSObjectProtocol) { self.token = token }
+    }
 }

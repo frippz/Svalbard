@@ -25,7 +25,8 @@ struct BackupLibraryTests {
             sets: BackupSets(
                 store: BackupSetStore(folder: folder.appending(path: "sets")),
                 passwords: NoPassword(), s3AccessKeys: NoKey(),
-                restic: ResticRunner(executable: folder.appending(path: "missing"))))
+                restic: ResticRunner(executable: folder.appending(path: "missing"))),
+            scheduler: nil)
     }
 
     @Test func savedPlansAndDestinationsLoadBackAndAPlanCanBeRenamed() async throws {
