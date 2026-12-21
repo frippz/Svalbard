@@ -145,11 +145,33 @@ So the date is not the moment a copy stops being readable.
 
 Asking again before that date moved it on by a day, without a new wait.
 
+### What it cost
+
+The bill for 15 to 21 December, read from Cost Explorer on 21 December, in
+USD:
+
+| | Cost |
+| --- | --- |
+| Retrieval, per GB: 760 MiB at Standard, 256 MiB at Bulk | 0.0191 |
+| Retrieval requests: 83 Standard, 32 Bulk | 0.0109 |
+| Early deletion, for the rest of the 180 days | 0.0101 |
+| Other requests: uploads, reads, listings, the lifecycle transitions | 0.0120 |
+| Storage, Deep Archive and Standard | 0.0018 |
+| Data transfer | 0 |
+| **Total** | **0.054** |
+
+That is under the approved limit of $2, and under #8's estimate of about
+$0.21. Request counts are the billed amounts divided by the region's prices.
+
+The retrieval charge per GB matches the data restored, once. The request
+counts match too: 48 packs retrieved at Standard plus 35 copies extended, the
+4 of the one-file restore when the whole restore began and 31 when `check`
+began; 16 at Bulk plus their 16 extensions by the second `restore bulk all`.
+So no rerun asked again for a pack still on its way, which step 6 could only
+call **Documented**, and an extension costs a request but no retrieval.
+
 ## Limitations
 
-- **The actual cost is not known yet.** The bill shows the deletion charges
-  later; #8 stays open until the figure is added here. The script's upper
-  bound was $0.90.
 - One run in one region. The waits say nothing certain about the next one.
 - Prune was not tested against a pack that is only partly used, the case
   `--repack-cacheable-only` is for. Because the expired copies were still
@@ -161,7 +183,6 @@ Asking again before that date moved it on by a day, without a new wait.
 
 ## Open questions
 
-- What did the run cost, early deletion included?
 - Does #22094 occur in a bucket with versioning or Object Lock?
 - How should Svalbard pace prune on Deep Archive? Still open from the
   [Glacier research](../0002-glacier-restic/README.md#open-questions), for
@@ -186,5 +207,4 @@ from the expiry date.
 
 ## Next steps
 
-- Add the actual cost here once the bill shows it, and then close #8.
 - Decide the engine, and whether to offer Deep Archive, in #10.
