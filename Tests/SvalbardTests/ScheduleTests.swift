@@ -94,6 +94,31 @@ struct BackupScheduleTests {
     }
 }
 
+struct NextBackupTests {
+    private let now = at("2027-01-15T12:00:00Z")
+    private let set = BackupSet(id: UUID(), planID: UUID(), destinationID: UUID(), repository: "/r", repositoryID: "abc", schedule: .every(hours: 1))
+
+    private func next(_ status: BackupScheduler.Status, schedule: BackupSchedule? = .every(hours: 1)) -> BackupScheduler.Status.Next {
+        var set = set
+        set.schedule = schedule
+        return status.next(of: set, now: now, calendar: stockholm)
+    }
+
+    private func ended(_ date: Date) -> BackupScheduler.Status {
+        BackupScheduler.Status(lastBackups: [set.id: LastBackup(id: set.id, endedAt: date, state: .finished)])
+    }
+
+    @Test func saysWhatComesNext() {
+        #expect(next(.init(pending: [set.id: nil])) == .backingUp)
+        #expect(next(.init(pending: [set.id: now - 60])) == .backingUp)
+        #expect(next(.init(pending: [set.id: now + 60])) == .retrying(at: now + 60))
+        #expect(next(.init(), schedule: nil) == .manual)
+        #expect(next(.init()) == .due(since: nil))
+        #expect(next(ended(now - hour / 2)) == .at(now + hour / 2))
+        #expect(next(ended(now - 3 * hour)) == .due(since: now - 2 * hour))
+    }
+}
+
 struct SavedBeforeSchedulesTests {
     @Test func aBackupSetWithoutAScheduleLoadsAsManual() throws {
         let json = """
@@ -129,8 +154,14 @@ private final class Clock: Sendable {
 
 private final class Recorder<Value: Sendable>: Sendable {
     private let all = Mutex<[Value]>([])
+    private let ever = Mutex<[Value]>([])
     var list: [Value] { all.withLock { $0 } }
-    func set(_ values: [Value]) { all.withLock { $0 = values } }
+    /// Everything ever set, also what was later cleared.
+    var history: [Value] { ever.withLock { $0 } }
+    func set(_ values: [Value]) {
+        all.withLock { $0 = values }
+        ever.withLock { $0 += values }
+    }
     func append(_ value: Value) { all.withLock { $0.append(value) } }
 }
 
@@ -353,13 +384,49 @@ struct BackupSchedulerTests {
         let blocked = folder.appending(path: "last")
         try Data().write(to: blocked)
         let setup = try Setup(folder: folder, lastBackups: blocked)
-        try setup.script("true")
-        let set = try setup.backupSet(.manual)
+        try setup.script("echo run >>runs")
+        try setup.backupSet(.every(hours: 1))
         await setup.start()
-        try await setup.scheduler.backUpNow(set.id)
         await setup.settle()
         while setup.problems.list.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(setup.problems.list.map(\.title) == ["Last Backup Not Recorded"])
+        await setup.settle()
+        // The folder that should hold the records is a file, so they also
+        // cannot be read.
+        #expect(setup.problems.list.map(\.title) == ["Last Backup Not Recorded", "Last Backup Can’t Be Read"])
+        // Its schedule counts from that end, so it is not backed up again
+        // and again.
+        #expect(setup.read("runs") == "run\n")
+        setup.clock.advance(hour)
+        await setup.scheduler.evaluate()
+        await setup.settle()
+        #expect(setup.read("runs") == "run\nrun\n")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnreadableRecordIsShownAndItsSetBackedUp() async throws {
+        try await withSetup { setup in
+            try setup.script("echo run >>runs")
+            let set = try setup.backupSet(.every(hours: 1))
+            try FileManager.default.createDirectory(at: setup.lastBackups.folder, withIntermediateDirectories: true)
+            try Data("{".utf8).write(to: setup.lastBackups.folder.appending(path: "\(set.id.uuidString).json"))
+            await setup.start()
+            await setup.settle()
+            #expect(setup.read("runs") == "run\n")
+            #expect(setup.problems.history.first?.title == "Last Backup Can’t Be Read")
+            // The end wrote the file afresh.
+            #expect(setup.last.map(\.id) == [set.id])
+            await setup.scheduler.evaluate()
+            #expect(setup.problems.list.isEmpty)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func backUpNowBeforeTheStartIsRefused() async throws {
+        try await withSetup { setup in
+            let set = try setup.backupSet(.manual)
+            await #expect(throws: BackupScheduler.Failure.self) { try await setup.scheduler.backUpNow(set.id) }
+            #expect(await setup.runner.all().isEmpty)
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))

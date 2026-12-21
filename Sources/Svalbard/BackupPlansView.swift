@@ -270,18 +270,14 @@ private struct BackupSetSection: View {
     }
 
     private var nextBackup: String {
-        if let pending = library.backups.pending[backupSet.id] {
-            if let retry = pending, retry > .now {
-                return "Trying again at \(retry.formatted(date: .omitted, time: .shortened))"
-            }
-            return "Backing up now"
+        switch library.backups.next(of: backupSet, now: .now, calendar: .current) {
+        case .backingUp: "Backing up now"
+        case .retrying(let date): "Trying again at \(date.formatted(date: .omitted, time: .shortened))"
+        case .manual: "When you choose Back Up Now"
+        case .at(let date): date.formatted(date: .abbreviated, time: .shortened)
+        case .due(nil): "Due now"
+        case .due(let since?): "Due for \((since..<max(since, .now)).formatted(.components(style: .wide, fields: [.day, .hour, .minute])))"
         }
-        let lastEnded = library.backups.lastBackups[backupSet.id]?.endedAt
-        guard let next = schedule.nextBackup(after: lastEnded, calendar: .current) else {
-            return "When you choose Back Up Now"
-        }
-        guard next <= .now else { return next.formatted(date: .abbreviated, time: .shortened) }
-        return next == .distantPast ? "Due now" : "Due since \(next.formatted(date: .abbreviated, time: .shortened))"
     }
 }
 

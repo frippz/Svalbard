@@ -74,8 +74,9 @@ plan's other backup sets are unaffected. See [Open questions](#open-questions).
 ## Scheduling
 
 A pure function decides which backup sets are due from each one's schedule, its
-last finished backup and the current time. It is evaluated at launch, on wake,
-when a destination becomes reachable and when the next due time arrives.
+last ended backup, whatever its state, and the current time. It is evaluated at
+launch, on wake, when a destination becomes reachable, when the next due time
+arrives, when a schedule changes and when a backup ends.
 
 - **Missed runs collapse into one.** A Mac that slept through six hourly
   backups makes one on wake.

@@ -91,7 +91,7 @@ final class BackupLibrary {
             try await scheduler?.backUpNow(backupSet.id)
         } catch {
             // The scheduler logs it.
-            failure = Failure(message: "The backup was not started. \(error.localizedDescription)")
+            failure = Failure(message: "The backup was not started. \(BackupScheduler.Failure.risk) \(error.localizedDescription)")
         }
         await refreshBackups()
     }

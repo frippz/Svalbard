@@ -311,7 +311,9 @@ struct KeepAwake: Sendable {
         return { ProcessInfo.processInfo.endActivity(activity.token) }
     }
 
-    /// The token `beginActivity` returns, which `endActivity` only reads.
+    /// The token `beginActivity` returns, kept only to pass to `endActivity`
+    /// (https://developer.apple.com/documentation/foundation/processinfo/endactivity(_:));
+    /// that this is safe from another thread is unverified.
     private final class Activity: @unchecked Sendable {
         let token: any NSObjectProtocol
         init(_ token: any NSObjectProtocol) { self.token = token }

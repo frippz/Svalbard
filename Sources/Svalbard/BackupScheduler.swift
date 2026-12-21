@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// How a backup set's last backup ended. Kept apart from the backup set's own
 /// file, so writing it after every backup never risks the set's
@@ -25,9 +26,36 @@ actor BackupScheduler {
         /// Backup sets with a waiting or running backup, and when it runs
         /// next: `nil` or a past date when it is running or about to.
         var pending: [UUID: Date?] = [:]
+
+        /// What a backup set's view says about its next backup.
+        enum Next: Equatable {
+            case backingUp
+            case retrying(at: Date)
+            case manual
+            case at(Date)
+            /// `nil` when the set was never backed up.
+            case due(since: Date?)
+        }
+
+        func next(of backupSet: BackupSet, now: Date, calendar: Calendar) -> Next {
+            if let pending = pending[backupSet.id] {
+                if let retry = pending, retry > now { return .retrying(at: retry) }
+                return .backingUp
+            }
+            let lastEnded = lastBackups[backupSet.id]?.endedAt
+            guard let next = (backupSet.schedule ?? .manual).nextBackup(after: lastEnded, calendar: calendar) else {
+                return .manual
+            }
+            if next > now { return .at(next) }
+            return .due(since: lastEnded == nil ? nil : next)
+        }
     }
 
+    /// Why no backup was started. Each says what to do; the caller adds
+    /// what is at risk.
     enum Failure: Error, LocalizedError {
+        case notStarted
+        case noBackupSet
         case noPlan
         case noDestination
         case noFolders
@@ -35,12 +63,17 @@ actor BackupScheduler {
 
         var errorDescription: String? {
             switch self {
-            case .noPlan: "Its backup plan could not be found."
-            case .noDestination: "Its destination could not be found."
-            case .noFolders: "Its backup plan has no folders. Add one to the plan."
-            case .notSaved(let reason): "The backup could not be saved: \(reason)"
+            case .notStarted: "Svalbard is still starting. Try again in a moment."
+            case .noBackupSet: "The backup set could not be found. Open Svalbard again to see the backup sets it has."
+            case .noPlan: "The backup set's plan could not be found. Open the backup plan, or restart Svalbard."
+            case .noDestination: "The backup set's destination could not be found. Check Destinations, or restart Svalbard."
+            case .noFolders: "The backup plan has no folders. Add a folder to the plan."
+            case .notSaved(let reason): "Svalbard could not save the backup to start it: \(reason) Check that Svalbard can write to its folder in Application Support, then try again."
             }
         }
+
+        /// For an alert or the menu bar.
+        static let risk = "Changes since the last backup are not backed up yet."
     }
 
     private let operations: OperationRunner
@@ -60,6 +93,11 @@ actor BackupScheduler {
     private var queue = Task<Void, Never> {}
     /// By backup set and what failed, so a later success clears it.
     private var problems: [String: MenuBarStatus.Problem] = [:]
+    /// When backups ended whose record could not be written. Without it such
+    /// a set would look never backed up, and be backed up again at once, for
+    /// as long as the writes fail. Written outside the actor, by `ended`.
+    private let unrecorded = Mutex<[UUID: Date]>([:])
+    private var unreadableRecords: [URL] = []
 
     init(
         operations: OperationRunner,
@@ -102,10 +140,12 @@ actor BackupScheduler {
     private func addDue() async {
         let pending = await operations.pendingBackups()
         let ended = loadLastBackups()
-        let entries = sets.loadAll().items.map {
-            BackupSchedule.Entry(
-                backupSet: $0.id, schedule: $0.schedule ?? .manual,
-                lastEnded: ended[$0.id]?.endedAt, isPending: pending[$0.id] != nil)
+        let unrecorded = unrecorded.withLock { $0 }
+        let entries = sets.loadAll().items.map { set in
+            let dates = [ended[set.id]?.endedAt, unrecorded[set.id]].compactMap { $0 }
+            return BackupSchedule.Entry(
+                backupSet: set.id, schedule: set.schedule ?? .manual,
+                lastEnded: dates.max(), isPending: pending[set.id] != nil)
         }
         let (due, next) = BackupSchedule.due(entries, now: now(), calendar: calendar())
         for id in due {
@@ -117,6 +157,9 @@ actor BackupScheduler {
 
     /// Adds a backup of the set at once, unless one is already pending.
     func backUpNow(_ id: BackupSet.ID) async throws {
+        // Until then the runner does not know the saved operations, so a
+        // pending backup would look absent.
+        guard started else { throw Failure.notStarted }
         try await serially {
             guard await self.operations.pendingBackups()[id] == nil else { return }
             Self.logger.notice("Back Up Now for backup set \(id, privacy: .public)")
@@ -148,8 +191,10 @@ actor BackupScheduler {
         var failure: String?
         do {
             try lastBackups.save(record)
+            unrecorded.withLock { $0[id] = nil }
             Self.logger.notice("Backup of backup set \(id, privacy: .public) ended \(operation.state.rawValue, privacy: .public)")
         } catch {
+            unrecorded.withLock { $0[id] = record.endedAt }
             failure = error.localizedDescription
             Self.logger.error("Backup of backup set \(id, privacy: .public) ended \(operation.state.rawValue, privacy: .public), but that could not be recorded: \(error.localizedDescription, privacy: .public)")
         }
@@ -162,7 +207,7 @@ actor BackupScheduler {
                 title: "Last Backup Not Recorded",
                 detail: """
                     Svalbard could not record when a backup ended: \($0)
-                    The backup itself is not affected, but it may run again sooner than scheduled.
+                    The backup itself is not affected. Until Svalbard is opened again, its schedule counts from that end.
                     Check that Svalbard can write to its folder in Application Support.
                     """,
                 action: "Show Details")
@@ -172,7 +217,7 @@ actor BackupScheduler {
 
     private func add(_ id: BackupSet.ID) async throws {
         do {
-            guard let set = sets.loadAll().items.first(where: { $0.id == id }) else { return }
+            guard let set = sets.loadAll().items.first(where: { $0.id == id }) else { throw Failure.noBackupSet }
             guard let plan = plans.loadAll().items.first(where: { $0.id == set.planID }) else { throw Failure.noPlan }
             guard let destination = destinations.loadAll().items.first(where: { $0.id == set.destinationID }) else {
                 throw Failure.noDestination
@@ -189,8 +234,8 @@ actor BackupScheduler {
             show("add \(id)", MenuBarStatus.Problem(
                 title: "Backup Not Started",
                 detail: """
+                    \(Failure.risk)
                     \(failure.localizedDescription)
-                    Changes since the last backup are not backed up.
                     """,
                 action: "Show Details"))
             throw failure
@@ -208,7 +253,25 @@ actor BackupScheduler {
         for file in loaded.unreadable {
             Self.logger.error("Could not read \(file.path, privacy: .public); its backup set counts as never backed up")
         }
-        return Dictionary(loaded.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // A set whose record cannot be read is backed up once more than
+        // needed, which loses nothing; its next end writes the file afresh.
+        // Shown only when that changes, since the window asks every few
+        // seconds.
+        guard loaded.unreadable != unreadableRecords else { return Self.byID(loaded.items) }
+        unreadableRecords = loaded.unreadable
+        show("unreadable records", loaded.unreadable.isEmpty ? nil : MenuBarStatus.Problem(
+            title: "Last Backup Can’t Be Read",
+            detail: """
+                Svalbard can’t tell when \(loaded.unreadable.map(\.lastPathComponent).formatted()) last backed up.
+                Those backup sets are backed up at once; no backup was changed.
+                The files are kept in \((lastBackups.folder.path as NSString).abbreviatingWithTildeInPath).
+                """,
+            action: "Show Details"))
+        return Self.byID(loaded.items)
+    }
+
+    private static func byID(_ records: [LastBackup]) -> [UUID: LastBackup] {
+        Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func show(_ key: String, _ problem: MenuBarStatus.Problem?) {
