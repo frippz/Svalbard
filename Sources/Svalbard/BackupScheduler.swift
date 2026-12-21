@@ -96,7 +96,7 @@ actor BackupScheduler {
     /// When backups ended whose record could not be written. Without it such
     /// a set would look never backed up, and be backed up again at once, for
     /// as long as the writes fail. Written outside the actor, by `ended`.
-    private let unrecorded = Mutex<[UUID: Date]>([:])
+    private let unrecorded = Mutex<[UUID: LastBackup]>([:])
     private var unreadableRecords: [URL] = []
 
     init(
@@ -140,12 +140,10 @@ actor BackupScheduler {
     private func addDue() async {
         let pending = await operations.pendingBackups()
         let ended = loadLastBackups()
-        let unrecorded = unrecorded.withLock { $0 }
-        let entries = sets.loadAll().items.map { set in
-            let dates = [ended[set.id]?.endedAt, unrecorded[set.id]].compactMap { $0 }
-            return BackupSchedule.Entry(
-                backupSet: set.id, schedule: set.schedule ?? .manual,
-                lastEnded: dates.max(), isPending: pending[set.id] != nil)
+        let entries = sets.loadAll().items.map {
+            BackupSchedule.Entry(
+                backupSet: $0.id, schedule: $0.schedule ?? .manual,
+                lastEnded: ended[$0.id]?.endedAt, isPending: pending[$0.id] != nil)
         }
         let (due, next) = BackupSchedule.due(entries, now: now(), calendar: calendar())
         for id in due {
@@ -194,7 +192,7 @@ actor BackupScheduler {
             unrecorded.withLock { $0[id] = nil }
             Self.logger.notice("Backup of backup set \(id, privacy: .public) ended \(operation.state.rawValue, privacy: .public)")
         } catch {
-            unrecorded.withLock { $0[id] = record.endedAt }
+            unrecorded.withLock { $0[id] = record }
             failure = error.localizedDescription
             Self.logger.error("Backup of backup set \(id, privacy: .public) ended \(operation.state.rawValue, privacy: .public), but that could not be recorded: \(error.localizedDescription, privacy: .public)")
         }
@@ -257,21 +255,27 @@ actor BackupScheduler {
         // needed, which loses nothing; its next end writes the file afresh.
         // Shown only when that changes, since the window asks every few
         // seconds.
-        guard loaded.unreadable != unreadableRecords else { return Self.byID(loaded.items) }
+        guard loaded.unreadable != unreadableRecords else { return byID(loaded.items) }
         unreadableRecords = loaded.unreadable
         show("unreadable records", loaded.unreadable.isEmpty ? nil : MenuBarStatus.Problem(
             title: "Last Backup Can’t Be Read",
             detail: """
-                Svalbard can’t tell when \(loaded.unreadable.map(\.lastPathComponent).formatted()) last backed up.
-                Those backup sets are backed up at once; no backup was changed.
+                Svalbard can’t read \(loaded.unreadable.map(\.lastPathComponent).formatted()), so it can’t tell when some backup sets last backed up.
+                A scheduled one among them is backed up at once, which writes its file afresh; no backup was changed.
                 The files are kept in \((lastBackups.folder.path as NSString).abbreviatingWithTildeInPath).
                 """,
             action: "Show Details"))
-        return Self.byID(loaded.items)
+        return byID(loaded.items)
     }
 
-    private static func byID(_ records: [LastBackup]) -> [UUID: LastBackup] {
-        Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    /// With the ends that could not be written, where they are later, so the
+    /// scheduler and the window agree.
+    private func byID(_ records: [LastBackup]) -> [UUID: LastBackup] {
+        var all = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for record in unrecorded.withLock({ $0.values }) where record.endedAt > all[record.id]?.endedAt ?? .distantPast {
+            all[record.id] = record
+        }
+        return all
     }
 
     private func show(_ key: String, _ problem: MenuBarStatus.Problem?) {

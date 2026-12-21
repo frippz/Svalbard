@@ -388,7 +388,9 @@ struct BackupSchedulerTests {
         try setup.backupSet(.every(hours: 1))
         await setup.start()
         await setup.settle()
-        while setup.problems.list.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        while !setup.problems.list.map(\.title).contains("Last Backup Not Recorded") {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         await setup.settle()
         // The folder that should hold the records is a file, so they also
         // cannot be read.
@@ -396,6 +398,8 @@ struct BackupSchedulerTests {
         // Its schedule counts from that end, so it is not backed up again
         // and again.
         #expect(setup.read("runs") == "run\n")
+        // The window shows that end too.
+        #expect(await setup.scheduler.status().lastBackups.values.map(\.state) == [.finished])
         setup.clock.advance(hour)
         await setup.scheduler.evaluate()
         await setup.settle()
