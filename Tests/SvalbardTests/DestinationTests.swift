@@ -28,6 +28,28 @@ struct DestinationTests {
         #expect(Destination(id: UUID(), name: "Somewhere", kind: kind).problem == expected)
     }
 
+    @Test(arguments: [
+        ("my-bucket.backups-2", true),
+        ("abc", true),
+        (String(repeating: "a", count: 63), true),
+        ("ab", false),
+        (String(repeating: "a", count: 64), false),
+        ("My-Bucket", false),
+        ("my_bucket", false),
+        ("-bucket", false),
+        ("bucket-", false),
+        (".bucket", false),
+        ("bucket.", false),
+        ("my..bucket", false),
+        ("192.168.5.4", false),
+        ("a/b", false),
+        ("", false),
+    ])
+    func bucketNamesFollowS3sRules(_ bucket: String, _ isValid: Bool) {
+        let destination = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: bucket, path: ""))
+        #expect(destination.problem == (isValid ? nil : .noBucket))
+    }
+
     @Test func aNameIsNeeded() {
         #expect(Destination(id: UUID(), name: "  ", kind: .folder(path: "/Users/me")).problem == .noName)
     }
@@ -51,7 +73,7 @@ struct DestinationTests {
         let plans = BackupPlanStore(folder: folder.appending(path: "plans"))
         let destinations = DestinationStore(folder: folder.appending(path: "destinations"))
         var plan = BackupPlan(id: UUID(), name: "Photos", folders: ["/Users/me/Pictures"])
-        let destination = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "b", path: "p"))
+        let destination = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: "p"))
         try plans.save(plan)
         try destinations.save(destination)
         plan.name = "Pictures"

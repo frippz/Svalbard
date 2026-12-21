@@ -235,7 +235,7 @@ private struct DestinationEditor: View {
         case .folder:
             "Each backup plan gets a new folder inside this one. External disks and network shares are not supported yet."
         case .s3:
-            "The bucket must exist. Each backup plan gets a new folder in it, and uses the access key saved in Settings."
+            "If the bucket does not exist, Svalbard creates it in this region when the first backup plan is added here; the access key saved in Settings needs permission to create it. Each backup plan gets a new folder in the bucket."
         }
     }
 }

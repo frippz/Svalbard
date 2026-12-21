@@ -270,9 +270,15 @@ Temporary ones do not fit a long wait:
   and removes no secret.
 
 A key that does not expire is the simpler choice for unattended work, and its
-risk is limited by what it may do: list one bucket, and get, put, delete and
-restore objects in it. These are the permissions the #8 experiment's role has
-([script](research/0002-glacier-restic/scripts/glacier.sh)). Delete is needed
+risk is limited by what it may do: create and list one bucket, and get, put,
+delete and restore objects in it. Apart from creating the bucket
+(`s3:CreateBucket` on that bucket's ARN), which restic's `init` does when it
+is missing
+([s3.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/s3/s3.go#L210-L237)),
+these are the permissions the #8 experiment's role has
+([script](research/0002-glacier-restic/scripts/glacier.sh)). A new bucket
+keeps AWS's defaults, such as blocked public access; Svalbard sets no
+versioning, lifecycle rule or Object Lock. Delete is needed
 even without pruning, because restic removes its own locks
 ([lock_file.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/lock_file.go#L233-L242)). The user creates the key; Svalbard never asks for
 administrator credentials.

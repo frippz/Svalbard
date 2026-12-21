@@ -92,7 +92,7 @@ struct BackupLibraryTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = library()
         let plan = BackupPlan(id: UUID(), name: "Photos", folders: ["/Users/me/Pictures"])
-        let destination = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "b", path: ""))
+        let destination = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
         await library.createBackupSet(plan: plan, destination: destination, newPassword: nil)
         #expect(library.failure == .init(message: BackupSetError.noS3AccessKey.localizedDescription, opensSettings: true))
         #expect(library.backupSets.isEmpty)

@@ -29,6 +29,9 @@ enum BackupSetError: Error, Equatable, LocalizedError {
     case keychain(reason: String)
     /// restic's own reason, which never contains the password.
     case initFailed(reason: String)
+    /// restic's own reason, when S3 answered that the bucket is missing or
+    /// the access key was refused.
+    case bucketUnavailable(reason: String)
     /// The repository was created, but Svalbard does not record it.
     case notSaved(repository: String, reason: String)
 
@@ -56,6 +59,8 @@ enum BackupSetError: Error, Equatable, LocalizedError {
             "The Keychain refused: \(reason) No backup was changed. Unlock the Keychain or allow Svalbard access, then try again."
         case .initFailed(let reason):
             "The repository could not be created: \(reason) No existing backup was changed. Check the destination, then try again."
+        case .bucketUnavailable(let reason):
+            "The repository could not be created: \(reason) The bucket may not exist, and the access key may lack permission to create it (s3:CreateBucket). No existing backup was changed. Check the bucket and the key's permissions, then try again."
         case .notSaved(let repository, let reason):
             "The repository at \(repository) was created, but Svalbard could not save the backup set: \(reason) Nothing is backed up to it. Delete it before you try again, since Svalbard never overwrites a repository."
         }
@@ -134,14 +139,12 @@ struct BackupSets: Sendable {
         }
 
         let reportedID = Mutex<String?>(nil)
-        // A new repository has nothing to cache, so the user's own restic
-        // cache is left alone.
-        let result = await restic.run(ResticCommand(name: "init", arguments: ["--no-cache"]), in: repository) { message in
+        let result = await restic.run(Self.initCommand(at: destination), in: repository) { message in
             if case .initialized(let repositoryID) = message { reportedID.withLock { $0 = repositoryID } }
         }
         guard result.outcome == .finished else {
             let reason = result.errorText.isEmpty ? "restic ended with \(result.outcome)." : result.errorText
-            throw BackupSetError.initFailed(reason: reason)
+            throw Self.initFailure(reason: reason, at: destination)
         }
         // Without its ID the repository can never be told apart from another.
         guard let repositoryID = reportedID.withLock({ $0 }) else {
@@ -154,6 +157,22 @@ struct BackupSets: Sendable {
         }
         Self.logger.notice("Backup set \(backupSet.id, privacy: .public) created with repository \(repositoryID, privacy: .public) at \(location, privacy: .private)")
         return backupSet
+    }
+
+    /// A new repository has nothing to cache, so the user's own restic cache
+    /// is left alone.
+    static func initCommand(at destination: Destination) -> ResticCommand {
+        ResticCommand(name: "init", arguments: ["--no-cache"] + destination.resticOptions)
+    }
+
+    /// restic's reason for a failed init, with a hint when S3 says the bucket
+    /// is missing or the key was refused. restic takes a refused bucket check
+    /// for an existing bucket, so a key that may not create one fails later:
+    /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/s3/s3.go#L210-L237
+    static func initFailure(reason: String, at destination: Destination) -> BackupSetError {
+        guard case .s3 = destination.kind else { return .initFailed(reason: reason) }
+        let signs = ["NoSuchBucket", "AccessDenied", "Access Denied", "bucket does not exist", "MakeBucket"]
+        return signs.contains(where: reason.contains) ? .bucketUnavailable(reason: reason) : .initFailed(reason: reason)
     }
 
     /// The plan's name, made safe for a folder or an S3 key, and the start of

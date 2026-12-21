@@ -180,6 +180,27 @@ struct BackupSetCreationTests {
         }
     }
 
+    /// The region is given, so a missing bucket is made there.
+    @Test func initGivesAnS3DestinationsRegion() {
+        let s3 = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
+        #expect(BackupSets.initCommand(at: s3) == ResticCommand(name: "init", arguments: ["--no-cache", "-o", "s3.region=eu-north-1"]))
+        let folder = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/Users/me/Backups"))
+        #expect(BackupSets.initCommand(at: folder) == ResticCommand(name: "init", arguments: ["--no-cache"]))
+    }
+
+    @Test(arguments: [
+        ("Fatal: create repository at s3:x failed: client.MakeBucket: Access Denied.", true),
+        ("Fatal: unable to save config: The specified bucket does not exist.", true),
+        ("Save(<config/0000000000>) returned error: NoSuchBucket", true),
+        ("Fatal: config file already exists", false),
+    ])
+    func aMissingOrRefusedBucketGetsAHint(_ reason: String, _ hinted: Bool) {
+        let s3 = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
+        #expect(BackupSets.initFailure(reason: reason, at: s3) == (hinted ? .bucketUnavailable(reason: reason) : .initFailed(reason: reason)))
+        let folder = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/Users/me/Backups"))
+        #expect(BackupSets.initFailure(reason: reason, at: folder) == .initFailed(reason: reason))
+    }
+
     /// restic that cannot start, so any other error shows it never ran.
     @Test(arguments: [
         (Destination.Kind.s3(region: "eu-north-1", bucket: "bucket", path: "svalbard"), BackupSetError.noS3AccessKey),
