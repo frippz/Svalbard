@@ -219,6 +219,10 @@ actor OperationRunner {
         }
         defer { release?() }
         var result: ResticResult
+        // Before the secrets, since a retry cannot help it.
+        if operation.command.isBackup, operation.confirmation == nil {
+            return ended(id, ResticResult(outcome: .nothingToConfirm))
+        }
         do {
             let repository = try await repositories(operation.repository)
             // Last before restic starts, which would make a missing folder
@@ -226,8 +230,8 @@ actor OperationRunner {
             // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L381-L385
             if let restore = operation.restore, await !restore.prepareFolder() {
                 result = ResticResult(outcome: .restoreFolderMissing)
-            } else if operation.command.isBackup {
-                result = await backUp(operation, in: repository)
+            } else if let confirmation = operation.confirmation {
+                result = await backUp(operation, confirmedBy: confirmation, in: repository)
             } else {
                 result = await runRestic(operation.command, for: id, in: repository)
             }
@@ -248,8 +252,7 @@ actor OperationRunner {
     }
 
     /// The backup between its checks: docs/backup-runner.md#a-backup-run.
-    private func backUp(_ operation: ResticOperation, in repository: ResticRepository) async -> ResticResult {
-        guard let confirmation = operation.confirmation else { return ResticResult(outcome: .nothingToConfirm) }
+    private func backUp(_ operation: ResticOperation, confirmedBy confirmation: BackupConfirmation, in repository: ResticRepository) async -> ResticResult {
         let check: BackupConfirmation.Restic = { command, onMessage in
             await self.restic.run(command, in: repository, onMessage: onMessage) { await self.started(operation.id, $0) }
         }

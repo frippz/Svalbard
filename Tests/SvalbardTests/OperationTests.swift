@@ -14,7 +14,8 @@ let stubSnapshot = String(repeating: "a", count: 64)
 /// Shell that answers the checks around a backup as restic does, and names the
 /// snapshot however the rest of the script exits. A test can change what is
 /// there by writing the files `config` and `snapshots`. Without the INT trap,
-/// sh ignores a cancel while it waits for a command, until it is killed.
+/// sh ignores a cancel while it waits for a command, until it is killed (seen on
+/// macOS 27.3; unverified as a guarantee).
 let confirming = #"""
     trap 'exit 130' INT
     case "$1" in
@@ -180,12 +181,12 @@ struct OperationRunnerTests {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
         }
 
-        func runner() -> OperationRunner {
+        func runner(repositories: @escaping OperationRunner.Repositories = { ResticRepository(location: $0, password: "the password") }) -> OperationRunner {
             let clock = clock, problems = problems, ended = ended
             return OperationRunner(
                 store: store,
                 restic: ResticRunner(executable: stub, gracePeriod: .seconds(5)),
-                repositories: { ResticRepository(location: $0, password: "the password") },
+                repositories: repositories,
                 now: { clock.now },
                 onProblems: problems.set,
                 onEnded: ended.append)
@@ -311,7 +312,7 @@ struct OperationRunnerTests {
             #expect(setup.problems.list.first?.detail == """
                 Changes since the last complete backup are not backed up.
                 The destination holds another repository than this backup's.
-                Nothing was written to it. Connect the destination that holds this backup, then back up again.
+                Connect the destination that holds this backup, then back up again.
                 """)
         }
     }
@@ -320,7 +321,8 @@ struct OperationRunnerTests {
     func aBackupSavedWithoutAConfirmationFailsWithoutResticStarting() async throws {
         try await withSetup { setup in
             try setup.stubLogsEveryCall()
-            let runner = setup.runner()
+            // Not even a locked Keychain makes it a failure that is retried.
+            let runner = setup.runner { _ in throw KeychainError(status: errSecInteractionNotAllowed) }
             await runner.start()
             try await runner.add(backup, to: "/r")
             await runner.idle()
@@ -386,12 +388,15 @@ struct OperationRunnerTests {
     @Test(.timeLimit(.minutes(1)), arguments: [true, false])
     func aCancelOrQuitDuringACheckIsNoFailure(quits: Bool) async throws {
         try await withSetup { setup in
-            try Data("touch checking; while :; do sleep 0.05; done".utf8).write(to: setup.folder.appending(path: "snapshots"))
+            try Data("echo $$ >checking.tmp; sleep 0.3; mv checking.tmp checking; while :; do sleep 0.05; done".utf8).write(to: setup.folder.appending(path: "snapshots"))
             try setup.script("exit 0")
             let runner = setup.runner()
             await runner.start()
             let id = try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
             try await setup.waitFor("checking")
+            // So a crash here leaves nothing that the next launch cannot stop.
+            let run = try #require(setup.store.loadAll().items.first?.currentRun)
+            #expect(setup.read("checking") == "\(run.id)\n")
             if quits {
                 await runner.stop()
                 let saved = try #require(setup.store.loadAll().items.first)

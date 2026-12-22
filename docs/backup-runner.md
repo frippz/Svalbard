@@ -51,7 +51,7 @@ Claims marked "seen in #8" were observed in the
 
 An operation's file holds what the user asked for, its state, how many runs
 failed, the process ID and start time of its current restic process, its last
-error and, for a backup, the repository ID to expect. It never holds a secret.
+error and, for a backup, what its checks need. It never holds a secret.
 Each run builds its restic command afresh, from those choices and the
 current settings, so recovery from sleep, quit, crash, network loss and restart
 is one rule: **start the operation's next run.** At launch, Svalbard first stops a restic

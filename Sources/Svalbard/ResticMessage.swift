@@ -1,6 +1,7 @@
 import Foundation
 
-/// One line of restic's `--json` output that Svalbard understands. Lines and
+/// One message in restic's `--json` output that Svalbard understands: a line,
+/// or all of it from a command that prints one object. Lines and
 /// fields it does not know are no error, because restic adds new ones:
 /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L178-L193
 enum ResticMessage: Equatable, Sendable {
@@ -12,7 +13,8 @@ enum ResticMessage: Equatable, Sendable {
     /// `init` created the repository with this ID (seen with restic 0.20.0;
     /// unverified as a guarantee).
     case initialized(repositoryID: String)
-    /// The ID in what `cat config` prints, the same one `init` reported.
+    /// The ID in what `cat config` prints, the same one `init` reported
+    /// (seen with restic 0.20.0; unverified as a guarantee).
     case config(repositoryID: String)
     /// All that `snapshots` prints: one line, without a message type.
     case snapshots([Snapshot])

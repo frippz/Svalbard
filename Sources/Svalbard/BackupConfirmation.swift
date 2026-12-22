@@ -22,7 +22,7 @@ struct BackupConfirmation: Codable, Equatable, Sendable {
         guard result.outcome == .finished else { return result }
         guard let id = found.withLock({ $0 }) else {
             result.outcome = .notConfirmed
-            result.errorText = "Not confirmed: restic did not report the repository's ID."
+            result.errorText = "restic did not report the repository's ID."
             return result
         }
         if id != repositoryID { result.outcome = .otherRepository }
@@ -65,8 +65,8 @@ struct BackupConfirmation: Codable, Equatable, Sendable {
         }
     }
 
-    /// restic gives its reason last, after a line for each try. The log keeps
-    /// them all.
+    /// restic gives its reason last, after a line for each try (seen with
+    /// 0.20.0; unverified as a guarantee). The log keeps them all.
     private func lastLine(of result: ResticResult) -> String {
         ResticOperation.Failure(outcome: result.outcome, unreadable: [], errorText: result.errorText.split(separator: "\n").last.map(String.init) ?? "").summary
     }
