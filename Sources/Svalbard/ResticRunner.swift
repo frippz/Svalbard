@@ -43,7 +43,7 @@ enum ResticOutcome: Codable, Equatable, Sendable {
     case cancelled
     /// Svalbard's own checks of a restore, which restic does not make.
     case restoreFolderMissing
-    case notRestored([String])
+    case notRestored
     case failed(Failure)
 
     enum Failure: Codable, Equatable, Sendable {
@@ -75,6 +75,8 @@ struct ResticResult: Equatable, Sendable {
     /// What a backup could not read, except whole sources: see
     /// `ResticOutcome.someFilesUnreadable`. Without repeats.
     var errors: [BackupError] = []
+    /// The selected items that a restore left out.
+    var missing: [String] = []
     /// Everything else restic wrote to stderr, for an error report.
     var errorText = ""
 }

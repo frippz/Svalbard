@@ -1,10 +1,12 @@
 import Foundation
 import Synchronization
 
-/// A program started with its arguments' bytes unchanged. Foundation's
-/// `Process` decomposes them, å into "a" and a combining ring, and
-/// restic, which compares bytes, then finds no file whose name is stored
-/// composed (seen on macOS 27.3; unverified as a guarantee).
+/// A program started with the bytes of its arguments and environment
+/// unchanged. Foundation's `Process` decomposes them, å into "a" and a
+/// combining ring. restic compares bytes, so it then finds no file whose name
+/// is stored composed, and makes repositories that the password, as keyboards
+/// type it, does not open outside Svalbard (seen on macOS 27.3; unverified as
+/// a guarantee).
 final class ChildProcess: Sendable {
     enum End: Sendable {
         case exit(Int32)
@@ -20,9 +22,7 @@ final class ChildProcess: Sendable {
     private let hasEnded = Mutex(false)
     private let ends: AsyncStream<End>
 
-    /// - Parameter environment: everything the program gets. Its values are
-    ///   decomposed, as `Process` did, since the password that opens the
-    ///   repositories made so far was passed that way (#77).
+    /// - Parameter environment: everything the program gets.
     init(executable: URL, arguments: [String], environment: [String: String], stdout: Pipe, stderr: Pipe) throws {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -52,7 +52,7 @@ final class ChildProcess: Sendable {
             POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP))
 
         var argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
-        var envp = environment.map { strdup("\($0)=" + Self.decomposed($1)) } + [nil]
+        var envp = environment.map { strdup("\($0)=\($1)") } + [nil]
         defer { (argv + envp).forEach { free($0) } }
         var id: pid_t = 0
         let code = posix_spawn(&id, executable.path, &actions, &attributes, &argv, &envp)
@@ -101,10 +101,5 @@ final class ChildProcess: Sendable {
             let signal = status & 0x7f
             return signal == 0 ? .exit((status >> 8) & 0xff) : .signal(signal)
         }
-    }
-
-    private static func decomposed(_ value: String) -> String {
-        // An empty path has no such form.
-        value.isEmpty ? value : String(cString: (value as NSString).fileSystemRepresentation)
     }
 }

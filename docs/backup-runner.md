@@ -346,8 +346,9 @@ the first repository is created.
 
 **Reaching restic.** Svalbard reads both secrets from the Keychain when a run
 starts and passes them in the environment of that process alone:
-`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `RESTIC_PASSWORD`. They never
-appear in arguments, the operation's file or the log. Besides them the
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `RESTIC_PASSWORD`. Their bytes
+arrive [unchanged](#restoring-files), so a password with accented letters also
+opens the repository outside Svalbard. They never appear in arguments, the operation's file or the log. Besides them the
 environment holds only the repository's location, the feature flag an archive
 restore needs, `HOME`, for restic's
 [cache](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/cache/dir.go#L16-L25),

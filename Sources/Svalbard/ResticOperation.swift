@@ -22,6 +22,8 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
         var outcome: ResticOutcome
         var unreadable: [BackupError]
         var errorText: String
+        /// The selected items that a restore left out.
+        var missing: [String]?
     }
 
     let id: UUID
@@ -115,12 +117,13 @@ extension ResticOperation {
 
 extension ResticOperation.Failure {
     init(_ result: ResticResult) {
-        self.init(outcome: result.outcome, unreadable: result.errors, errorText: result.errorText)
+        self.init(outcome: result.outcome, unreadable: result.errors, errorText: result.errorText, missing: result.missing)
     }
 
-    /// Both what could not be read and restic's own text, since a source that
-    /// is missing is named only in the text: see
-    /// `ResticOutcome.someFilesUnreadable`.
+    /// What a restore left out, what could not be read or written, and
+    /// restic's own text, since a source that is missing is named only in the
+    /// text: see `ResticOutcome.someFilesUnreadable`. Each is shortened by
+    /// itself, so many of one never hide the reason in another.
     var summary: String {
         func shorten(_ lines: [String], _ more: String) -> [String] {
             lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
@@ -128,8 +131,6 @@ extension ResticOperation.Failure {
         var text = errorText.split(separator: "\n").map(String.init)
         switch outcome {
         case .restoreFolderMissing: text = ["The folder to restore into no longer exists."]
-        case .notRestored(let names):
-            return "Not restored: " + shorten(names.map(Self.short), "items").joined(separator: ", ")
         default: break
         }
         let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
@@ -142,7 +143,8 @@ extension ResticOperation.Failure {
             }
             text = [line]
         }
-        return (shorten(files, "items") + shorten(text.map(Self.short), "lines")).joined(separator: "\n")
+        let missing = shorten((self.missing ?? []).map(Self.short), "items").joined(separator: ", ")
+        return ((missing.isEmpty ? [] : ["Not restored: \(missing)"]) + shorten(files, "items") + shorten(text.map(Self.short), "lines")).joined(separator: "\n")
     }
 
     /// A menu does not wrap a line, and restic's can be long. Cut in the

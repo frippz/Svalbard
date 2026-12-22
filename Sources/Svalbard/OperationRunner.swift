@@ -217,14 +217,12 @@ actor OperationRunner {
                 ? .cancelled
                 : .failed(.notStarted(reason: ResticOperation.secretsUnreadable)))
         }
-        // However the run ended: restic exits 0 also when it found nothing to
-        // restore (seen with 0.20.0; unverified as a guarantee).
-        if let missing = await operation.restore?.missingItems(), !missing.isEmpty {
-            if result.outcome == .finished {
-                result.outcome = .notRestored(missing)
-            } else {
-                result.errors = missing.map { BackupError(item: $0, message: "not restored") } + result.errors
-            }
+        // Also after exit 0, which restic gives when it found nothing to
+        // restore (seen with 0.20.0; unverified as a guarantee). Not after a
+        // cancel, which should not wait for a slow disk.
+        if result.outcome != .cancelled, let restore = operation.restore {
+            result.missing = await restore.missingItems()
+            if result.outcome == .finished, !result.missing.isEmpty { result.outcome = .notRestored }
         }
         ended(id, result)
     }
@@ -263,7 +261,7 @@ actor OperationRunner {
             if state.isProblem {
                 if state == .failed { operation.failedRuns += 1 }
                 operation.lastError = ResticOperation.Failure(result)
-                Self.logger.error("Operation \(id, privacy: .public) ended \(state.rawValue, privacy: .public) after \(operation.failedRuns, privacy: .public) failed runs")
+                Self.logger.error("Operation \(id, privacy: .public) ended \(state.rawValue, privacy: .public) after \(operation.failedRuns, privacy: .public) failed runs: \(operation.lastError?.summary ?? "", privacy: .private)")
             } else {
                 Self.logger.notice("Operation \(id, privacy: .public) ended \(state.rawValue, privacy: .public)")
             }

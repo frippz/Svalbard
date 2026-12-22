@@ -219,15 +219,26 @@ extension BundledResticRestoreTests {
 }
 
 struct RestoreOperationTests {
-    @Test func aFailedRestoreNamesWhatIsMissing() async throws {
+    @Test func aFailedRestoreNamesWhatIsMissingAndWhy() async throws {
         try await withSetup { setup in
-            try setup.script(#"for f in chosen/*; do touch "$f/a"; done; echo broken >&2; exit 1"#)
+            try setup.script(#"""
+                for f in chosen/*; do touch "$f/a"; done
+                for i in b c d e; do echo '{"message_type":"error","error":{"message":"disk full"},"during":"restore","item":"/'$i'"}' >&2; done
+                echo broken >&2
+                exit 1
+                """#)
             let runner = setup.runner()
             await runner.start()
-            try await setup.add(["a", "b"], to: runner)
+            try await setup.add(["a", "b", "c", "d", "e"], to: runner)
             await runner.idle()
             let summary = try #require(await runner.restores().first?.operation.lastError?.summary)
-            #expect(summary == "b: not restored\nbroken")
+            #expect(summary == """
+                Not restored: b, c, and 2 more items
+                /b: disk full
+                /c: disk full
+                and 2 more items
+                broken
+                """)
         }
     }
 
@@ -259,7 +270,7 @@ struct RestoreOperationTests {
             await runner.idle()
             let ended = try #require(await runner.restores().first?.operation)
             #expect(ended.state == .failed)
-            #expect(ended.lastError?.outcome == .notRestored(["b"]))
+            #expect(ended.lastError?.outcome == .notRestored)
             #expect(ended.problem?.detail.contains("Not restored: b") == true)
             #expect(setup.read("runs") == "run\n")
             #expect(setup.problems == ["Restore Failed"])
@@ -314,7 +325,7 @@ struct RestoreOperationTests {
             let ended = try #require(await runner.restores().first?.operation)
             #expect(ended.state == .failed)
             #expect(ended.lastError?.outcome == .restoreFolderMissing)
-            #expect(ended.lastError?.summary == "a: not restored\nThe folder to restore into no longer exists.")
+            #expect(ended.lastError?.summary == "Not restored: a\nThe folder to restore into no longer exists.")
             #expect(setup.read("runs") == "run\n")
             #expect(!FileManager.default.fileExists(atPath: folder))
         }
