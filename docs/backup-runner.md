@@ -228,7 +228,8 @@ selected items and the target.
 - **A next run** restores into the same folder. If that folder is gone, the
   operation fails at once instead of making it again. Svalbard first makes
   the restored folders writable: after an error restic still gives them their
-  saved permissions, and could not add a file that a read-only one lacks.
+  saved permissions, and could not add a file that a read-only one lacks (seen
+  with restic 0.20.0; unverified as a guarantee).
 - **Too many items** for one command line are refused before anything is made;
   the user restores the folder that holds them instead.
 - **File names** reach restic with their bytes unchanged. Foundation's

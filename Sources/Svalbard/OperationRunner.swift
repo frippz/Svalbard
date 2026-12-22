@@ -195,33 +195,21 @@ actor OperationRunner {
             operation.command.isBackup ? keepAwake.hold("Backing up") : nil
         }
         defer { release?() }
-        // Made when the user chose it. restic would make it again, such as
-        // on the empty mount point of a disk that is gone:
-        // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L381-L385
-        if let restore = operation.restore {
-            guard restore.folderExists else {
-                ended(id, ResticResult(outcome: .restoreFolderMissing))
-                return
-            }
-            await Self.prepare(restore)
-        }
         var result: ResticResult
         do {
             let repository = try await repositories(operation.repository)
-            result = await restic.run(operation.command, in: repository, onMessage: { [progress] message in
-                guard case .restoreStatus(let status) = message else { return }
-                progress.all.withLock { $0[id] = status }
-            }, onStart: { process in
-                await self.started(id, process)
-            })
-            // restic exits 0 also when it found nothing to restore (seen with
-            // 0.20.0; unverified as a guarantee).
-            if let missing = operation.restore?.missingItems, !missing.isEmpty {
-                if result.outcome == .finished {
-                    result.outcome = .notRestored(missing)
-                } else {
-                    result.errors += missing.map { BackupError(item: $0, message: "not restored") }
-                }
+            // Last before restic starts, which would make a missing folder
+            // again, such as on the empty mount point of a disk that is gone:
+            // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L381-L385
+            if let restore = operation.restore, await !restore.prepareFolder() {
+                result = ResticResult(outcome: .restoreFolderMissing)
+            } else {
+                result = await restic.run(operation.command, in: repository, onMessage: { [progress] message in
+                    guard case .restoreStatus(let status) = message else { return }
+                    progress.all.withLock { $0[id] = status }
+                }, onStart: { process in
+                    await self.started(id, process)
+                })
             }
         } catch {
             // The error itself could carry a secret, as Keychain errors can.
@@ -229,11 +217,17 @@ actor OperationRunner {
                 ? .cancelled
                 : .failed(.notStarted(reason: ResticOperation.secretsUnreadable)))
         }
+        // However the run ended: restic exits 0 also when it found nothing to
+        // restore (seen with 0.20.0; unverified as a guarantee).
+        if let missing = await operation.restore?.missingItems(), !missing.isEmpty {
+            if result.outcome == .finished {
+                result.outcome = .notRestored(missing)
+            } else {
+                result.errors = missing.map { BackupError(item: $0, message: "not restored") } + result.errors
+            }
+        }
         ended(id, result)
     }
-
-    /// Off the actor, since a restore can hold many folders.
-    @concurrent private static func prepare(_ restore: Restore) async { restore.makeFoldersWritable() }
 
     private func started(_ id: ResticOperation.ID, _ process: ResticProcess) {
         guard var operation = operations[id] else { return }

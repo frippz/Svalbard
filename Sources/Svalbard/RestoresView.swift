@@ -60,9 +60,10 @@ private struct RestoreRow: View {
                             .accessibilityLabel("Remove \(restore.title) from the list")
                     }
                     Button("Show in Finder") {
-                        if restore.folderExists {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: restore.folder)])
-                        } else {
+                        Task {
+                            if await restore.folderExists() {
+                                return NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: restore.folder)])
+                            }
                             library.failure = .init(message: "The folder with the restored files is no longer there. If you did not move it, check that its disk is connected, or restore the files again.")
                         }
                     }

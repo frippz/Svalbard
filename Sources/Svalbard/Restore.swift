@@ -13,30 +13,38 @@ struct Restore: Codable, Equatable, Sendable {
     /// The new folder they are restored into.
     var folder: String
 
-    var folderExists: Bool {
+    // These read the disk, which may be slow or gone, so never on an actor.
+
+    @concurrent func folderExists() async -> Bool { hasFolder }
+
+    private var hasFolder: Bool {
         var isFolder: ObjCBool = false
         return FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder) && isFolder.boolValue
     }
 
     /// The items that are not in the folder. Does not follow links, since a
     /// restored one may lead nowhere.
-    var missingItems: [String] {
+    @concurrent func missingItems() async -> [String] {
         items.filter { (try? FileManager.default.attributesOfItem(atPath: folder + "/" + $0)) == nil }
     }
 
-    /// Lets the next run write into the folders that an earlier one made.
+    /// Makes the folder ready for a run; returns whether it still exists.
+    /// Lets the run write into the folders that an earlier one made.
     /// After an error restic still gives a folder its saved permissions, so a
     /// read-only one could never get the file it lacks (seen with restic
     /// 0.20.0; unverified as a guarantee). A run that succeeds sets the saved
     /// permissions again. Links are not followed.
-    func makeFoldersWritable() {
+    @concurrent func prepareFolder() async -> Bool {
         func open(_ folder: String) {
+            // Cancel and quit wait for the run.
+            if Task.isCancelled { return }
             var info = stat()
             guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return }
             if info.st_mode & S_IRWXU != S_IRWXU { chmod(folder, info.st_mode & 0o7777 | S_IRWXU) }
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] { open(folder + "/" + name) }
         }
-        open(folder)
+        if hasFolder { open(folder) }
+        return hasFolder
     }
 
     /// `--verify` reads every restored file again and compares it with the
@@ -89,9 +97,9 @@ struct Restorer: Sendable {
             guard !items.isEmpty else { throw Failure.noItems }
             guard !isInRepository(parent) else { throw Failure.inRepository }
             let names = items.map(\.name)
-            // macOS limits a program's arguments and environment to
-            // `ARG_MAX`, 1 MiB, counting a pointer for each. Half of it
-            // leaves room for the rest.
+            // macOS refuses to start a program whose arguments and
+            // environment are over `ARG_MAX`: execve(2). It seems to count a
+            // pointer for each (unverified). Half leaves room for the rest.
             let size = Restore.command(names, in: folder, of: snapshot.id, to: parent.path, options: [])
                 .arguments.reduce(0) { $0 + $1.utf8.count + 1 + MemoryLayout<Int>.size }
             guard size < Int(ARG_MAX) / 2 else { throw Failure.tooManyItems }

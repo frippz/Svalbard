@@ -125,14 +125,14 @@ extension ResticOperation.Failure {
         func shorten(_ lines: [String], _ more: String) -> [String] {
             lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
         }
+        var text = errorText.split(separator: "\n").map(String.init)
         switch outcome {
-        case .restoreFolderMissing: return "The folder to restore into no longer exists."
+        case .restoreFolderMissing: text = ["The folder to restore into no longer exists."]
         case .notRestored(let names):
             return "Not restored: " + shorten(names.map(Self.short), "items").joined(separator: ", ")
         default: break
         }
         let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
-        var text = errorText.split(separator: "\n").map(String.init)
         // Otherwise nothing would say what failed.
         if text.isEmpty, case .failed(let failure) = outcome {
             let line = switch failure {

@@ -314,6 +314,7 @@ struct RestoreOperationTests {
             let ended = try #require(await runner.restores().first?.operation)
             #expect(ended.state == .failed)
             #expect(ended.lastError?.outcome == .restoreFolderMissing)
+            #expect(ended.lastError?.summary == "a: not restored\nThe folder to restore into no longer exists.")
             #expect(setup.read("runs") == "run\n")
             #expect(!FileManager.default.fileExists(atPath: folder))
         }
