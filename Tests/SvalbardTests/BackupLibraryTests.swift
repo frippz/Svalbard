@@ -103,6 +103,16 @@ struct BackupLibraryTests {
 
 @MainActor
 struct PasswordEntryTests {
+    @Test @MainActor func theSameLettersInOtherBytesAreNotTheSamePassword() {
+        let entry = PasswordEntry()
+        entry.copySaved = true
+        entry.password = "long enough \u{e5}"
+        entry.confirmation = "long enough a\u{30a}"
+        #expect(entry.newPassword == nil)
+        entry.confirmation = entry.password
+        #expect(entry.newPassword != nil)
+    }
+
     @Test(arguments: [
         ("correct horse battery", "correct horse battery", true, true),
         ("correct horse battery", "correct horse battery!", true, false),

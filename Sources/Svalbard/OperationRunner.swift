@@ -269,7 +269,7 @@ actor OperationRunner {
             operation.failedRuns += 1
             operation.nextRun = date
             operation.lastError = ResticOperation.Failure(result)
-            Self.logger.error("Operation \(id, privacy: .public) failed run \(operation.failedRuns, privacy: .public); it is tried again at \(date.formatted(.iso8601), privacy: .public)")
+            Self.logger.error("Operation \(id, privacy: .public) failed run \(operation.failedRuns, privacy: .public); it is tried again at \(date.formatted(.iso8601), privacy: .public): \(operation.lastError?.summary ?? "", privacy: .private)")
         }
     }
 

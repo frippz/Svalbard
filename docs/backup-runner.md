@@ -232,9 +232,9 @@ selected items and the target.
   with restic 0.20.0; unverified as a guarantee).
 - **Too many items** for one command line are refused before anything is made;
   the user restores the folder that holds them instead.
-- **File names** reach restic with their bytes unchanged. Foundation's
-  `Process` decomposes accented letters in arguments, and restic compares
-  bytes, so it would not find the files (seen on macOS 27.3; unverified as a
+- **File names,** like every argument and environment value, reach restic with
+  their bytes unchanged. Foundation's `Process` decomposes accented letters in
+  both, and restic compares bytes, so it would not find the files (seen on macOS 27.3; unverified as a
   guarantee).
 
 ## Restoring from Glacier

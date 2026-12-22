@@ -22,7 +22,8 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
         var outcome: ResticOutcome
         var unreadable: [BackupError]
         var errorText: String
-        /// The selected items that a restore left out.
+        /// The selected items that a restore left out. Optional, so that
+        /// operations saved before it still load.
         var missing: [String]?
     }
 
@@ -129,10 +130,7 @@ extension ResticOperation.Failure {
             lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
         }
         var text = errorText.split(separator: "\n").map(String.init)
-        switch outcome {
-        case .restoreFolderMissing: text = ["The folder to restore into no longer exists."]
-        default: break
-        }
+        if outcome == .restoreFolderMissing { text = ["The folder to restore into no longer exists."] }
         let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
         // Otherwise nothing would say what failed.
         if text.isEmpty, case .failed(let failure) = outcome {

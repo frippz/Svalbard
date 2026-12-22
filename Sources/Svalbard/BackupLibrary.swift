@@ -279,7 +279,10 @@ final class PasswordEntry {
         if missing > 0 {
             return "Use at least \(BackupSets.minimumPasswordLength) characters: \(missing) more."
         }
-        if confirmation != password { return "The two passwords are not the same." }
+        // Not the strings, which are also equal when å is typed in one and
+        // pasted as "a" and a combining ring in the other: restic compares
+        // the bytes.
+        if Array(confirmation.utf8) != Array(password.utf8) { return "The two passwords are not the same." }
         if !copySaved { return "Save a copy of the password somewhere other than this Mac, then confirm it." }
         return nil
     }
