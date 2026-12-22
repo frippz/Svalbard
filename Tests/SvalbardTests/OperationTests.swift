@@ -298,7 +298,8 @@ struct OperationRunnerTests {
                 await runner.idle()
                 return id
             }
-            let earlier = try await [add("backup", set, exits: 3), add("backup", set, exits: 3)]
+            let earlier = try await [add("backup", set, exits: 3), add("backup", set, exits: 12)]
+            #expect(await runner.all().map(\.state) == [.incomplete, .failed])
             // Without a backup set, as saved before backups were scheduled.
             let kept = try await [add("backup", other, exits: 3), add("backup", nil, exits: 3), add("check", set, exits: 12)]
 

@@ -289,13 +289,14 @@ actor OperationRunner {
         }
     }
 
-    /// A finished backup holds everything in its plan, so what its backup
-    /// set's earlier backups left out is no longer at risk.
+    /// What a backup set's earlier backups left out is in the backup that
+    /// finished. That trusts restic's exit 0, since no snapshot is confirmed
+    /// yet: docs/backup-runner.md#a-backup-run.
     private func clearProblems(before finished: ResticOperation) {
         guard finished.command.isBackup, let set = finished.backupSet else { return }
         for earlier in operations.values where earlier.command.isBackup && earlier.backupSet == set && earlier.state.isProblem {
+            Self.logger.notice("Backup \(finished.id, privacy: .public) finished, so the \(earlier.state.rawValue, privacy: .public) backup \(earlier.id, privacy: .public) of its backup set is no longer shown")
             remove(earlier)
-            Self.logger.notice("Operation \(earlier.id, privacy: .public), \(earlier.state.rawValue, privacy: .public), is cleared by the finished backup \(finished.id, privacy: .public)")
         }
     }
 
