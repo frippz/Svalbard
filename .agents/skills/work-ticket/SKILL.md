@@ -211,10 +211,9 @@ Write the body with `pr-description`: `Closes #N`, the criteria only a human
 can verify, any standing findings and pre-existing defects fixed, the
 Review notes, and any issues filed and ideas. Run
 `git push -u origin <branch>` and `gh pr create --base main`, then turn on
-auto-merge with `gh pr merge <PR> --auto --squash` or the app's own switch,
-unless the developer asked to review first. Report the URL and whether
-auto-merge is on, and stop: GitHub merges the pull request once its checks
-pass, which closes the ticket.
+auto-merge, as [AGENTS.md](../../../AGENTS.md#git-workflow) allows, with
+`gh pr merge <PR> --auto --squash`. Report the URL, whether auto-merge is on
+and what only a human can verify, and stop.
 
 ## Update run
 

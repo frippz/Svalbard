@@ -161,9 +161,10 @@ Authorized under this workflow:
 - Assigning a ticket to the developer who started it, on their request.
 - Pushing a task branch and opening its pull request, written with the
   `pr-description` skill and linking the ticket with `Closes #N`.
-- Turning on squash auto-merge for a pull request you opened, unless the
-  developer asked to review it first: GitHub then merges it once its required
-  checks pass.
+- Turning on squash
+  [auto-merge](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request)
+  for a pull request you opened, unless the developer asked to review it
+  first: GitHub then merges it once its required checks pass.
 - Filing issues in `needs-triage`, never `ready-for-agent`, as `work-ticket`
   defines them.
 - Giving up as `work-ticket` defines it: pushing the task branch, with

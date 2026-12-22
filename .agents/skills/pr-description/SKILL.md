@@ -14,7 +14,7 @@ Closes #N
 
 ## How to test
 
-1. Run the app from this branch, as [Development](../../../README.md#development) says.
+1. Run the app from this branch, or from `main` once this is merged, as [Development](../../../README.md#development) says.
 2. <One action, using the UI's exact labels.>
    - <What the reviewer should see.>
 

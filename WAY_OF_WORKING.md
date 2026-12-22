@@ -94,10 +94,11 @@ only in issues; their durable outcomes go into their
 ### Building and merging
 
 A developer runs `/work-ticket <N>`, and its agent opens a pull request that
-closes the ticket, with auto-merge on: GitHub merges it once its
-[checks](.github/workflows/) pass, without waiting for a review. A developer
-who wants to review it first says so before it is opened, or turns auto-merge
-off on the pull request. After the merge, a maintainer runs
+closes the ticket, with [auto-merge](AGENTS.md#git-workflow) on, so it merges
+once its [checks](.github/workflows/) pass, without waiting for a review. A
+developer who wants to review it first says so, or turns auto-merge off on the
+pull request. What only a human can verify is otherwise checked after the
+merge, and a problem found then is a new issue. A maintainer then runs
 `/triage` on the issues the pull request filed and on the ideas worth keeping
 from the Ideas section of its
 [description](.agents/skills/pr-description/SKILL.md).
@@ -134,9 +135,10 @@ notifies you, for example with a pull request comment. Run
 `/work-ticket <N>` again; it merges `main` in with an
 [update run](.agents/skills/work-ticket/SKILL.md#update-run).
 
-**When CI is red or a review asks for changes.** A red check stops the merge;
-a review does not, so turn auto-merge off first. Fix it in an interactive
-session on the task branch. When a fix departs from the
+**When CI is red or a review asks for changes.** You watch your pull request
+until it merges. A red check holds the merge; a review does not, so turn
+auto-merge off until the changes are in. Fix it in an interactive session on
+the task branch. When a fix departs from the
 [ticket's contract](docs/agents/issue-tracker.md#contract), change the
 contract first, with the new brief's text approved in the session.
 
