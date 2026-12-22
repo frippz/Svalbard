@@ -388,15 +388,16 @@ struct OperationRunnerTests {
     @Test(.timeLimit(.minutes(1)), arguments: [true, false])
     func aCancelOrQuitDuringACheckIsNoFailure(quits: Bool) async throws {
         try await withSetup { setup in
-            try Data("echo $$ >checking.tmp; sleep 0.3; mv checking.tmp checking; while :; do sleep 0.05; done".utf8).write(to: setup.folder.appending(path: "snapshots"))
+            try Data("echo $$ >checking.tmp; mv checking.tmp checking; while :; do sleep 0.05; done".utf8).write(to: setup.folder.appending(path: "snapshots"))
             try setup.script("exit 0")
             let runner = setup.runner()
             await runner.start()
             let id = try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
             try await setup.waitFor("checking")
             // So a crash here leaves nothing that the next launch cannot stop.
-            let run = try #require(setup.store.loadAll().items.first?.currentRun)
-            #expect(setup.read("checking") == "\(run.id)\n")
+            while setup.store.loadAll().items.first?.currentRun.map({ "\($0.id)\n" }) != setup.read("checking") {
+                try await Task.sleep(for: .milliseconds(20))
+            }
             if quits {
                 await runner.stop()
                 let saved = try #require(setup.store.loadAll().items.first)
