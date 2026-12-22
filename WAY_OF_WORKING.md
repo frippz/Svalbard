@@ -8,7 +8,8 @@ each step runs is in its skill; labels, the contract and the queries are in
 Everything enters through intake: `/triage` turns an idea, an issue or a
 research finding into a [contract](#terms), an issue whose scope, behaviour
 and acceptance criteria are settled. `/work-ticket` takes a ready contract
-along one straight path to a pull request. A maintainer merges.
+along one straight path to a pull request, which GitHub merges once its checks
+pass.
 
 ```text
 ┌─ INTAKE  (maintainer, /triage) ────────────────────────────────────────────┐
@@ -20,15 +21,15 @@ along one straight path to a pull request. A maintainer merges.
                                        │ contract: ready-for-agent
                                        ▼
 ┌─ /work-ticket N  (agent, for the developer) ───────────────────────────────┐
-│ claim → worktree → build → review → open pull request                      │
+│ claim → worktree → build → review → open pull request, auto-merge on       │
 │ out-of-scope defects → fixed here or filed, as the developer chooses       │
 │ stuck → question on the ticket, needs-info                                 │
 │ pull request conflicts → update run                                        │
 └──────────────────────────────────────┬─────────────────────────────────────┘
                                        │ pull request
                                        ▼
-┌─ MERGE  (maintainer) ──────────────────────────────────────────────────────┐
-│ CI green, review, merge                                                    │
+┌─ MERGE  (GitHub, then a maintainer) ───────────────────────────────────────┐
+│ CI green → merged                                                          │
 │ /triage the issues it filed and the Ideas worth keeping                    │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -45,8 +46,8 @@ The principle every route judges against, Simple and lean, is in
    choose implementation details within the contract and the governing docs.
    They ask the developer when a choice would change the contract or
    conflict with a governing doc.
-3. **Humans own priorities, decisions and merges.** Agents own everything
-   between a ready ticket and an open pull request.
+3. **Humans own priorities and decisions.** Agents own everything between a
+   ready ticket and its merge.
 4. **One place per rule.** Each rule is stated once, in the file whose name
    says it owns it. Other files link to it.
 5. **Skills are steps, and all of them are ours.** Which skills the repo
@@ -58,7 +59,7 @@ The principle every route judges against, Simple and lean, is in
 
 Maintainers own priorities, product decisions and acceptance. A maintainer is
 a role, not a person: any developer with admin rights acting to triage, answer
-`needs-info`, decide scope or merge; write "a maintainer", not "the
+`needs-info` or decide scope; write "a maintainer", not "the
 maintainer". Today the one maintainer is the repository owner. Developers start the skills and own their tickets. Agents
 implement and verify assigned work.
 
@@ -93,9 +94,12 @@ only in issues; their durable outcomes go into their
 ### Building and merging
 
 A developer runs `/work-ticket <N>`, and its agent opens a pull request that
-closes the ticket. A maintainer checks CI is green, reviews and merges, then
-runs `/triage` on the issues the pull request filed and on the ideas worth
-keeping from the Ideas section of its
+closes the ticket, with auto-merge on: GitHub merges it once its
+[checks](.github/workflows/) pass, without waiting for a review. A developer
+who wants to review it first says so before it is opened, or turns auto-merge
+off on the pull request. After the merge, a maintainer runs
+`/triage` on the issues the pull request filed and on the ideas worth keeping
+from the Ideas section of its
 [description](.agents/skills/pr-description/SKILL.md).
 
 ### Decisions
@@ -130,10 +134,9 @@ notifies you, for example with a pull request comment. Run
 `/work-ticket <N>` again; it merges `main` in with an
 [update run](.agents/skills/work-ticket/SKILL.md#update-run).
 
-**When CI is red or review asks for changes.** Maintainers merge only when
-the pull request's [checks](.github/workflows/) are green and review is
-done. A maintainer tells you, and you fix it in an interactive session on
-the task branch. When a fix departs from the
+**When CI is red or a review asks for changes.** A red check stops the merge;
+a review does not, so turn auto-merge off first. Fix it in an interactive
+session on the task branch. When a fix departs from the
 [ticket's contract](docs/agents/issue-tracker.md#contract), change the
 contract first, with the new brief's text approved in the session.
 
