@@ -308,7 +308,8 @@ private struct BackupActivityRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([activity.title, activity.percentage, activity.detail()].compactMap(\.self).joined(separator: ", "))
-        // Without it, the row's role was unknown (seen on macOS 27.3).
+        // Without it, the row's role was unknown (seen on macOS 27.3;
+        // unverified as a guarantee).
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier("backupActivity")
     }

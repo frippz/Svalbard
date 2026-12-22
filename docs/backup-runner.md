@@ -164,7 +164,8 @@ numbers mean less than they seem to
 - `bytes_done` is what restic has read, unchanged files included. It gives no
   uploaded amount until the backup ends, so nothing says "uploaded".
 - Everything can be read long before the backup ends: a 48 MB backup with a
-  limited upload rate said 100% after 0.8 of 7.6 seconds (seen with 0.20.0).
+  limited upload rate said 100% after 0.8 of 7.6 seconds (seen with 0.20.0;
+  unverified as a guarantee).
   Svalbard shows "Finishing…" instead of 100%.
 - The total grows while restic counts files, so an early percentage can fall.
   Svalbard shows one only once the total has not changed for 3 seconds.

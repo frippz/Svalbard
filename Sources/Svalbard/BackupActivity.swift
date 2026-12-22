@@ -1,8 +1,8 @@
 import Foundation
 
 /// What a backup set's waiting or running backup is doing, and how the main
-/// window and the menu bar menu say it. Never that data was uploaded: restic
-/// tells only what it has read.
+/// window and the menu bar menu say it. Never that data was uploaded, which
+/// restic does not tell: docs/backup-runner.md#backup-progress.
 enum BackupActivity: Equatable, Sendable {
     /// For the backup set's earlier work to end.
     case waiting
@@ -31,13 +31,14 @@ enum BackupActivity: Equatable, Sendable {
     }
 }
 
-/// What restic has said about one run of a backup.
+/// What restic has said about one run of a backup, and what that means:
+/// docs/backup-runner.md#backup-progress.
 struct BackupReading: Sendable {
     private var status: BackupStatus?
     private var totalChanged = Date.distantPast
 
-    /// restic counts files while it reads others, so the total grows and an
-    /// early percentage would fall. It never says when it is done counting.
+    /// How long the total must stay the same to count as the size, so an
+    /// early percentage does not fall as the total grows.
     private static let settled: TimeInterval = 3
 
     mutating func add(_ status: BackupStatus, at date: Date) {
@@ -45,9 +46,7 @@ struct BackupReading: Sendable {
         self.status = status
     }
 
-    /// Everything can be read long before the backup ends: a 48 MB one with a
-    /// limited upload rate had read it all after 0.8 of 7.6 seconds (seen with
-    /// restic 0.20.0). So that is not shown as 100%.
+    /// Everything read is not everything stored, so it is not shown as 100%.
     func activity(at date: Date) -> BackupActivity {
         guard let status, let total = status.totalBytes, total > 0,
               date.timeIntervalSince(totalChanged) >= Self.settled else { return .calculatingSize }

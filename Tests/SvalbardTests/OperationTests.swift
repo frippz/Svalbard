@@ -343,11 +343,6 @@ struct OperationRunnerTests {
         }
     }
 
-    /// Polls, since restic's messages arrive on their own.
-    private func wait(_ runner: OperationRunner, for activity: BackupActivity?, of set: UUID) async throws {
-        while await runner.backups()[set] != activity { try await Task.sleep(for: .milliseconds(20)) }
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func aRunningBackupsProgressIsKeptUntilItsRunEnds() async throws {
         try await withSetup { setup in
@@ -366,10 +361,12 @@ struct OperationRunnerTests {
             try await runner.add(backup, to: "/r", backupSet: set)
             #expect(await runner.backups()[set] == .calculatingSize)
             try await setup.waitFor("started")
-            // Until the message has been read, the clock may move too early.
-            try await Task.sleep(for: .milliseconds(200))
-            setup.clock.advance(3)
-            try await wait(runner, for: .backingUp(.init(bytesDone: 50, bytesTotal: 200, secondsLeft: 90)), of: set)
+            // The clock moves until the message has been read and 3 seconds
+            // have passed since.
+            while await runner.backups()[set] != .backingUp(.init(bytesDone: 50, bytesTotal: 200, secondsLeft: 90)) {
+                try await Task.sleep(for: .milliseconds(20))
+                setup.clock.advance(1)
+            }
 
             go("go")
             await runner.idle()

@@ -40,7 +40,7 @@ struct MenuBarStatus: Equatable {
     /// Shown above the backup sets, when there is more to say than they do.
     var notice: String? {
         guard let backups else { return "Reading backup sets…" }
-        if hasUnreadableBackupSets { return "Some backup sets can’t be read" }
+        if hasUnreadableBackupSets { return "Some backup sets can’t be read. Open Svalbard to see what to do." }
         return backups.isEmpty ? "No backups set up" : nil
     }
 }

@@ -73,7 +73,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         onProblems: { [weak self] problems in Task { @MainActor in self?.scheduleProblems = problems } })
 
     @ObservationIgnored private var operationProblems: [MenuBarStatus.Problem] = [] { didSet { showProblems() } }
-    @ObservationIgnored private var scheduleProblems: [MenuBarStatus.Problem] = [] { didSet { showProblems() } }
+    @ObservationIgnored private var scheduleProblems: [MenuBarStatus.Problem] = [] {
+        didSet {
+            showProblems()
+            // A due backup that could not be added changes no operation, and
+            // the menu would keep a next backup that has passed.
+            refreshMenu()
+        }
+    }
 
     private func showProblems() {
         status.problems = operationProblems + scheduleProblems
@@ -82,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var menuRefresh: Task<Void, Never>?
 
     /// Reads the backup sets for the menu bar extra: when an operation starts
-    /// or ends, when the window changed something, and every second while a
+    /// or ends, when a backup could not be added, when the window changed something, and every second while a
     /// backup runs. Not otherwise, since the app is always running.
     func refreshMenu() {
         // Set only where operations run.

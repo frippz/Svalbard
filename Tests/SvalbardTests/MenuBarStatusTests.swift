@@ -25,7 +25,7 @@ struct MenuBarStatusTests {
         #expect(status.accessibilityLabel == "Svalbard")
         // Not known to be true.
         #expect(MenuBarStatus().notice == "Reading backup sets…")
-        #expect(MenuBarStatus(backups: [], hasUnreadableBackupSets: true).notice == "Some backup sets can’t be read")
+        #expect(MenuBarStatus(backups: [], hasUnreadableBackupSets: true).notice == "Some backup sets can’t be read. Open Svalbard to see what to do.")
         #expect(MenuBarStatus(backups: [backup(nil)]).notice == nil)
     }
 
