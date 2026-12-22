@@ -268,7 +268,7 @@ struct BackupSchedulerTests {
     }
 
     /// Or the folder would be missing from a backup that says it finished.
-    @Test(arguments: ["/disk/.Trashes", "/disk/.Trashes/", "/disk/.Trashes/mine"])
+    @Test(arguments: ["/disk/.Trashes", "/disk/.Trashes/", "/disk/.Trashes/mine", "/disk/.Trashes/\u{301}x"])
     func aFolderOfThePlanIsNeverLeftOut(_ chosen: String) {
         let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/disk", chosen])
         let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))

@@ -103,7 +103,7 @@ private struct PlanDetailView: View {
             } header: {
                 Text("Folders")
             } footer: {
-                Text("A disk’s search index and Trash (\(BackupScheduler.leftOut.formatted())) are not backed up when they are directly inside one of these folders.")
+                Text("A disk’s search index and Trash (\(BackupScheduler.leftOut.formatted())) are not backed up when they are directly inside one of these folders, unless you add them here.")
                     .foregroundStyle(.secondary)
             }
             ForEach(library.backupSets(of: plan)) { set in

@@ -245,8 +245,10 @@ actor BackupScheduler {
     static func backupCommand(plan: BackupPlan, destination: Destination) -> ResticCommand {
         let excludes = plan.folders.flatMap { folder in
             leftOut.map { (folder == "/" ? "" : folder) + "/" + $0 }
-                // restic would leave out a folder of the plan in it, silently.
-                .filter { path in !plan.folders.contains { ($0 + "/").hasPrefix(path + "/") } }
+                // Leaving it out would also drop a folder of the plan in it,
+                // without an error (seen with restic 0.20.0). By the bytes,
+                // since "/" and a combining accent are one `Character`.
+                .filter { path in !plan.folders.contains { ($0 + "/").utf8.starts(with: (path + "/").utf8) } }
                 .flatMap { ["--exclude", ResticCommand.escapedPattern($0)] }
         }
         return ResticCommand(name: "backup", arguments: destination.resticOptions + excludes + ["--"] + plan.folders)
