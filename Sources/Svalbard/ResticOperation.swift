@@ -13,7 +13,8 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
         case failed
         case cancelled
 
-        /// Shown to the user until it is dealt with.
+        /// Shown to the user until it is dealt with, which for a backup is
+        /// when a later one of its backup set finishes.
         var isProblem: Bool { self == .failed || self == .incomplete }
     }
 

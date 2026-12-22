@@ -264,6 +264,7 @@ actor OperationRunner {
                 Self.logger.error("Operation \(id, privacy: .public) ended \(state.rawValue, privacy: .public) after \(operation.failedRuns, privacy: .public) failed runs: \(operation.lastError?.summary ?? "", privacy: .private)")
             } else {
                 Self.logger.notice("Operation \(id, privacy: .public) ended \(state.rawValue, privacy: .public)")
+                if state == .finished { clearProblems(before: operation) }
             }
         case .retry(let date):
             operation.failedRuns += 1
@@ -275,18 +276,33 @@ actor OperationRunner {
 
     /// Writes the operation to disk, or removes it once nothing is left to
     /// show. Failed and incomplete ones stay, so they are shown after a
-    /// relaunch too, and so does a restore, until the user removes it.
+    /// relaunch too, a backup's until a later one finishes. A restore stays
+    /// until the user removes it.
     private func keep(_ operation: ResticOperation) {
         switch operation.state {
         case .finished where operation.restore != nil, .cancelled where operation.restore != nil:
             save(operation)
         case .finished, .cancelled:
-            operations[operation.id] = nil
-            do { try store.remove(operation.id) } catch {
-                Self.logger.error("Operation \(operation.id, privacy: .public) ended, but its file could not be removed: \(error, privacy: .public)")
-            }
+            remove(operation)
         case .pending, .failed, .incomplete:
             save(operation)
+        }
+    }
+
+    /// A finished backup holds everything in its plan, so what its backup
+    /// set's earlier backups left out is no longer at risk.
+    private func clearProblems(before finished: ResticOperation) {
+        guard finished.command.isBackup, let set = finished.backupSet else { return }
+        for earlier in operations.values where earlier.command.isBackup && earlier.backupSet == set && earlier.state.isProblem {
+            remove(earlier)
+            Self.logger.notice("Operation \(earlier.id, privacy: .public), \(earlier.state.rawValue, privacy: .public), is cleared by the finished backup \(finished.id, privacy: .public)")
+        }
+    }
+
+    private func remove(_ operation: ResticOperation) {
+        operations[operation.id] = nil
+        do { try store.remove(operation.id) } catch {
+            Self.logger.error("Operation \(operation.id, privacy: .public) ended, but its file could not be removed: \(error, privacy: .public)")
         }
     }
 

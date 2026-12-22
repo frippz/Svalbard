@@ -10,7 +10,8 @@ feature flag of an archive restore, reads its output, reports its
 [exit code](#a-backup-run) and cancels it. `OperationRunner` saves operations
 and runs them as [Shape](#shape) says, one restic process per repository at a
 time; it retries a failed run after 5, 15 and 60 minutes and then ends the
-operation failed, and shows a failed or incomplete one in the menu bar. It
+operation failed, and shows a failed or incomplete one in the menu bar. A
+backup's stays there until a later backup of its backup set finishes. It
 retries exit 11 like any failure and confirms no snapshot. `BackupSets`
 creates a backup set's repository with `restic init`, after saving the
 [encryption password](#credentials), then saves the backup set with the
