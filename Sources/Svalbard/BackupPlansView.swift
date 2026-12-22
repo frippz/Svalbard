@@ -273,7 +273,7 @@ private struct BackupSetSection: View {
     private var lastBackup: String {
         guard let last = library.backups.lastBackups[backupSet.id] else { return "Never" }
         let how = switch last.state {
-        case .finished: "ended"
+        case .finished: "completed"
         case .incomplete: "incomplete"
         case .failed: "failed"
         case .cancelled: "cancelled"

@@ -287,6 +287,35 @@ struct OperationRunnerTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aFinishedBackupClearsTheProblemsOfItsSetsEarlierBackups() async throws {
+        try await withSetup { setup in
+            let set = UUID(), other = UUID()
+            let runner = setup.runner()
+            await runner.start()
+            func add(_ name: String, _ backupSet: UUID?, exits code: Int) async throws -> ResticOperation.ID {
+                try setup.script("exit \(code)")
+                let id = try await runner.add(ResticCommand(name: name), to: "/r", backupSet: backupSet)
+                await runner.idle()
+                return id
+            }
+            let earlier = try await [add("backup", set, exits: 3), add("backup", set, exits: 12)]
+            #expect(Set(await runner.all().map(\.state)) == [.incomplete, .failed])
+            // Without a backup set, as saved before backups were scheduled.
+            let kept = try await [add("backup", other, exits: 3), add("backup", nil, exits: 3), add("check", set, exits: 12)]
+
+            // A set-less backup that finishes says nothing about any set.
+            _ = try await add("backup", nil, exits: 0)
+            #expect(Set(setup.store.loadAll().items.map(\.id)) == Set(earlier + kept))
+
+            _ = try await add("backup", set, exits: 0)
+            #expect(Set(await runner.all().map(\.id)) == Set(kept))
+            // Nor after a relaunch.
+            #expect(Set(setup.store.loadAll().items.map(\.id)) == Set(kept))
+            #expect(setup.problems.list.count == kept.count)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func whatTheUserCancelsIsNeverRetried() async throws {
         try await withSetup { setup in
             try setup.script("echo run >>runs; touch started; while :; do sleep 0.1; done")
