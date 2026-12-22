@@ -12,6 +12,11 @@ enum ResticMessage: Equatable, Sendable {
     /// `init` created the repository with this ID (seen with restic 0.20.0;
     /// unverified as a guarantee).
     case initialized(repositoryID: String)
+    /// All that `snapshots` prints: one line, without a message type.
+    case snapshots([Snapshot])
+    /// One line of `ls`. The folder itself comes first, then what is in it.
+    case item(SnapshotItem)
+    case restoreStatus(RestoreStatus)
 
     /// `nil` for anything else. `check` has a `summary` and an `error` with other
     /// fields, so a backup's messages are read for a backup only:
@@ -21,6 +26,11 @@ enum ResticMessage: Equatable, Sendable {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         func decode<T: Decodable>(_ type: T.Type) -> T? { try? decoder.decode(type, from: line) }
 
+        // An error is an object, as every message with a type is.
+        if command.name == "snapshots", let snapshots = decode([Snapshot].self) {
+            self = .snapshots(snapshots)
+            return
+        }
         switch (decode(Kind.self)?.messageType, command.isBackup) {
         case ("exit_error", _):
             guard let error = decode(ExitError.self) else { return nil }
@@ -28,7 +38,13 @@ enum ResticMessage: Equatable, Sendable {
         case ("status", true):
             guard let status = decode(BackupStatus.self) else { return nil }
             self = .status(status)
-        case ("error", true):
+        case ("status", false) where command.name == "restore", ("summary", false) where command.name == "restore":
+            guard let status = decode(RestoreStatus.self) else { return nil }
+            self = .restoreStatus(status)
+        case ("node", false) where command.name == "ls":
+            guard let item = decode(SnapshotItem.self) else { return nil }
+            self = .item(item)
+        case ("error", _) where command.isBackup || command.name == "restore":
             guard let error = decode(BackupErrorLine.self) else { return nil }
             self = .error(BackupError(item: error.item ?? "", message: error.error.message))
         case ("summary", true):
@@ -63,7 +79,22 @@ struct BackupStatus: Decodable, Equatable, Sendable {
     var secondsRemaining: UInt64?
 }
 
-/// Something a backup could not read.
+/// How far a restore is. Not whether it succeeded: restic counted a file it
+/// could not write as restored (seen with 0.20.0).
+struct RestoreStatus: Decodable, Equatable, Sendable {
+    var totalFiles: UInt64?
+    var filesRestored: UInt64?
+    var totalBytes: UInt64?
+    var bytesRestored: UInt64?
+
+    /// `nil` until restic knows the size.
+    var fraction: Double? {
+        guard let totalBytes, totalBytes > 0 else { return nil }
+        return min(Double(bytesRestored ?? 0) / Double(totalBytes), 1)
+    }
+}
+
+/// Something a backup could not read, or a restore could not write.
 struct BackupError: Codable, Hashable, Sendable {
     /// Usually the file's path:
     /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L285-L298

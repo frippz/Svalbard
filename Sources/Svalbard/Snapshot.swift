@@ -1,0 +1,139 @@
+import Foundation
+import Synchronization
+
+/// A backup plan's files as they were at one point in time.
+struct Snapshot: Decodable, Hashable, Sendable, Identifiable {
+    let id: String
+    let time: Date
+    /// The folders that were backed up.
+    let paths: [String]
+
+    init(id: String, time: Date, paths: [String]) {
+        self.id = id
+        self.time = time
+        self.paths = paths
+    }
+
+    private enum CodingKeys: CodingKey { case id, time, paths }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        paths = try values.decode([String].self, forKey: .paths)
+        guard let time = Date(restic: try values.decode(String.self, forKey: .time)) else {
+            throw DecodingError.dataCorruptedError(forKey: .time, in: values, debugDescription: "Not a time")
+        }
+        self.time = time
+    }
+
+    /// Where browsing starts: the folder that holds everything backed up, so
+    /// a backed up folder can itself be selected.
+    var startFolder: String {
+        let parents = paths.map { Array($0.split(separator: "/").dropLast()) }
+        guard var common = parents.first else { return "/" }
+        for parent in parents.dropFirst() {
+            common = zip(common, parent).prefix { $0 == $1 }.map(\.0)
+        }
+        return "/" + common.joined(separator: "/")
+    }
+}
+
+/// A file or folder in a snapshot.
+struct SnapshotItem: Decodable, Hashable, Sendable, Identifiable {
+    let name: String
+    let path: String
+    /// restic's word for it, such as `file`, `dir` or `symlink`.
+    let type: String
+    /// `nil` for anything but a file; restic leaves out a zero.
+    let size: UInt64?
+    let modified: Date?
+
+    var id: String { path }
+    var isFolder: Bool { type == "dir" }
+
+    private enum CodingKeys: String, CodingKey { case name, path, type, size, modified = "mtime" }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        path = try values.decode(String.self, forKey: .path)
+        type = try values.decode(String.self, forKey: .type)
+        let size = try? values.decode(UInt64.self, forKey: .size)
+        self.size = type == "file" ? size ?? 0 : nil
+        // Never a reason to hide a file.
+        modified = (try? values.decode(String.self, forKey: .modified)).flatMap { Date(restic: $0) }
+    }
+}
+
+extension Date {
+    /// A time as restic writes it, to the second. restic writes from none to
+    /// nine digits of a second, which Foundation's parsers do not all take.
+    init?(restic text: String) {
+        let whole = text.replacing(#/\.[0-9]+/#, with: "")
+        guard let date = try? Date(whole, strategy: Date.ISO8601FormatStyle(timeZoneSeparator: .colon)) else { return nil }
+        self = date
+    }
+}
+
+/// Lists a backup set's snapshots and what is in them. It only reads, without
+/// a lock, so it may run beside the backup set's operations:
+/// docs/backup-runner.md#listing-snapshots.
+struct SnapshotReader: Sendable {
+    enum Failure: Error, LocalizedError {
+        case secrets(reason: String)
+        case restic(ResticResult)
+        case noList
+
+        var errorDescription: String? {
+            switch self {
+            case .secrets(let reason): reason
+            case .restic(let result):
+                switch result.outcome {
+                case .noRepository: "The backup could not be found. Check that the destination is connected and holds this backup."
+                case .wrongPassword: "The encryption password does not open this backup. Check the encryption password."
+                default: "\(ResticOperation.Failure(result).summary)\nNo backup was changed. Check the destination, then try again."
+                }
+            case .noList: "restic gave no list of snapshots that Svalbard understands. No backup was changed."
+            }
+        }
+    }
+
+    var restic = ResticRunner()
+    /// Reads a repository's secrets for one run.
+    var repositories: OperationRunner.Repositories
+    /// Tests keep restic out of the user's own cache.
+    var options: [String] = []
+
+    /// Newest first.
+    func snapshots(of backupSet: BackupSet, at destination: Destination) async throws -> [Snapshot] {
+        let messages = try await read("snapshots", [], in: backupSet, at: destination)
+        for case .snapshots(let snapshots) in messages {
+            return snapshots.sorted { $0.time > $1.time }
+        }
+        throw Failure.noList
+    }
+
+    /// What is directly in the folder, by name.
+    func items(in folder: String, of snapshot: Snapshot, in backupSet: BackupSet, at destination: Destination) async throws -> [SnapshotItem] {
+        try await read("ls", ["--", snapshot.id, folder], in: backupSet, at: destination)
+            .compactMap { if case .item(let item) = $0, item.path != folder { item } else { nil } }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func read(_ name: String, _ arguments: [String], in backupSet: BackupSet, at destination: Destination) async throws -> [ResticMessage] {
+        let repository: ResticRepository
+        do { repository = try await repositories(backupSet.repository) } catch {
+            // Only Svalbard's own text, since a Keychain error could carry
+            // the secret.
+            throw Failure.secrets(reason: (error as? BackupSetError)?.localizedDescription ?? "The encryption password or S3 access key could not be read from the Keychain.")
+        }
+        let messages = Mutex<[ResticMessage]>([])
+        let command = ResticCommand(name: name, arguments: destination.resticOptions + options + ["--no-lock"] + arguments)
+        let result = await restic.run(command, in: repository) { message in
+            messages.withLock { $0.append(message) }
+        }
+        try Task.checkCancellation()
+        guard result.outcome == .finished else { throw Failure.restic(result) }
+        return messages.withLock { $0 }
+    }
+}
