@@ -30,6 +30,8 @@ final class BackupLibrary {
     private(set) var creating: (plan: UUID, destination: UUID)?
     /// How each backup set's backups went, and which are under way.
     private(set) var backups = BackupScheduler.Status()
+    /// Newest first.
+    private(set) var restores: [RestoreProgress] = []
     var failure: Failure?
 
     @ObservationIgnored private let planStore: BackupPlanStore
@@ -37,13 +39,16 @@ final class BackupLibrary {
     @ObservationIgnored private let sets: BackupSets
     /// `nil` where nothing runs backups, as in previews.
     @ObservationIgnored private let scheduler: BackupScheduler?
+    /// Runs the restores; `nil` as `scheduler`.
+    @ObservationIgnored private let operations: OperationRunner?
     @ObservationIgnored private let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "backup-sets")
 
-    init(plans: BackupPlanStore = .app, destinations: DestinationStore = .app, sets: BackupSets = .app, scheduler: BackupScheduler?) {
+    init(plans: BackupPlanStore = .app, destinations: DestinationStore = .app, sets: BackupSets = .app, scheduler: BackupScheduler?, operations: OperationRunner? = nil) {
         planStore = plans
         destinationStore = destinations
         self.sets = sets
         self.scheduler = scheduler
+        self.operations = operations
     }
 
     var isCreating: Bool { creating != nil }
@@ -98,6 +103,53 @@ final class BackupLibrary {
 
     func isBackingUp(_ backupSet: BackupSet) -> Bool {
         backups.pending[backupSet.id] != nil
+    }
+
+    var snapshotReader: SnapshotReader {
+        SnapshotReader(restic: sets.restic, repositories: sets.repository(at:))
+    }
+
+    func backupSet(_ id: UUID) -> BackupSet? { backupSets.first { $0.id == id } }
+
+    func restoreNotStarted(_ error: any Error) {
+        logger.error("No restore was started: \(error.localizedDescription, privacy: .private)")
+        // The restorer's own errors already say what to do.
+        let advice = error is Restorer.Failure || error is BackupScheduler.Failure ? "" : " Try again, or choose another folder."
+        failure = Failure(message: "Nothing was restored. \(error.localizedDescription)\(advice)")
+    }
+
+    /// Starts restoring the items into a new folder in `parent`. Returns
+    /// whether it was started.
+    func restore(_ items: [SnapshotItem], in folder: String, of snapshot: Snapshot, from backupSet: BackupSet, to parent: URL) async -> Bool {
+        do {
+            guard let operations, let destination = destination(backupSet.destinationID) else { throw BackupScheduler.Failure.noDestination }
+            try await Restorer(operations: operations, sets: sets.store).restore(
+                items, in: folder, of: snapshot, from: backupSet,
+                plan: plan(backupSet.planID)?.name ?? "", at: destination, to: parent)
+        } catch {
+            restoreNotStarted(error)
+            return false
+        }
+        await refreshRestores()
+        return true
+    }
+
+    /// Restores go on without the window, so it asks again while shown.
+    func refreshRestores() async {
+        guard let operations else { return }
+        restores = await operations.restores()
+    }
+
+    func cancelRestore(_ id: ResticOperation.ID) async {
+        await operations?.cancel(id)
+        await refreshRestores()
+    }
+
+    func removeRestore(_ id: ResticOperation.ID) async {
+        do { try await operations?.removeRestore(id) } catch {
+            failure = report("The restore was not removed from the list.", error)
+        }
+        await refreshRestores()
     }
 
     /// Settings can add or remove the key while the main window is open.
@@ -227,7 +279,10 @@ final class PasswordEntry {
         if missing > 0 {
             return "Use at least \(BackupSets.minimumPasswordLength) characters: \(missing) more."
         }
-        if confirmation != password { return "The two passwords are not the same." }
+        // Not the strings, which are also equal when å is typed in one and
+        // pasted as "a" and a combining ring in the other. The bytes decide:
+        // see `ChildProcess`.
+        if Array(confirmation.utf8) != Array(password.utf8) { return "The two passwords are not the same." }
         if !copySaved { return "Save a copy of the password somewhere other than this Mac, then confirm it." }
         return nil
     }

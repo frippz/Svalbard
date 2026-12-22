@@ -41,6 +41,9 @@ enum ResticOutcome: Codable, Equatable, Sendable {
     case wrongPassword
     /// The caller cancelled the run.
     case cancelled
+    /// Svalbard's own checks of a restore, which restic does not make.
+    case restoreFolderMissing
+    case notRestored
     case failed(Failure)
 
     enum Failure: Codable, Equatable, Sendable {
@@ -69,9 +72,11 @@ struct ResticResult: Equatable, Sendable {
     var outcome: ResticOutcome
     /// The last one a backup printed.
     var summary: BackupSummary?
-    /// What a backup could not read, except whole sources: see
+    /// What a restore could not write, or a backup could not read, except whole sources: see
     /// `ResticOutcome.someFilesUnreadable`. Without repeats.
     var errors: [BackupError] = []
+    /// The selected items that a restore left out.
+    var missing: [String] = []
     /// Everything else restic wrote to stderr, for an error report.
     var errorText = ""
 }
@@ -112,19 +117,13 @@ struct ResticRunner: Sendable {
     ) async -> ResticResult {
         if Task.isCancelled { return ResticResult(outcome: .cancelled) }
 
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = [command.name, "--json"] + command.arguments
-        process.environment = environment(for: repository)
-        // So that restic can never wait for someone to type a password.
-        process.standardInput = FileHandle.nullDevice
         let stdout = Pipe(), stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-        let (ended, end) = AsyncStream<Void>.makeStream()
-        process.terminationHandler = { _ in end.finish() }
-
-        do { try process.run() } catch {
+        let process: ChildProcess
+        do {
+            process = try ChildProcess(
+                executable: executable, arguments: [command.name, "--json"] + command.arguments,
+                environment: environment(for: repository), stdout: stdout, stderr: stderr)
+        } catch {
             return ResticResult(outcome: .failed(.notStarted(reason: error.localizedDescription)))
         }
 
@@ -132,7 +131,7 @@ struct ResticRunner: Sendable {
         // Tasks of their own, so cancelling this one does not stop them.
         let out = PipeReader(stdout), err = PipeReader(stderr)
         // After the readers, which keep the pipes from filling meanwhile.
-        if let started = ResticProcess.running(process.processIdentifier) {
+        if let started = ResticProcess.running(process.id) {
             await onStart(started.process)
         }
         let reading = Task {
@@ -162,16 +161,15 @@ struct ResticRunner: Sendable {
             return (errors, text.joined(separator: "\n"))
         }
 
-        await withTaskCancellationHandler {
-            // Not a child of this task, which would stop waiting when cancelled.
-            await Task { for await _ in ended {} }.value
+        let end = await withTaskCancellationHandler {
+            await process.end()
         } onCancel: {
-            process.interrupt()
+            process.signal(SIGINT)
             Task {
                 try? await Task.sleep(for: gracePeriod)
                 if process.isRunning {
                     Self.logger.error("restic \(command.name, privacy: .public) did not stop when cancelled, so it is killed")
-                    kill(process.processIdentifier, SIGKILL)
+                    process.signal(SIGKILL)
                 }
             }
         }
@@ -188,10 +186,11 @@ struct ResticRunner: Sendable {
 
         let outcome: ResticOutcome = if Task.isCancelled {
             .cancelled
-        } else if process.terminationReason == .uncaughtSignal {
-            .failed(.signal(process.terminationStatus))
         } else {
-            ResticOutcome(exitCode: process.terminationStatus, of: command)
+            switch end {
+            case .signal(let signal): .failed(.signal(signal))
+            case .exit(let code): ResticOutcome(exitCode: code, of: command)
+            }
         }
         return ResticResult(outcome: outcome, summary: summary, errors: errors, errorText: errorText)
     }

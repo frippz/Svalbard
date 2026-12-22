@@ -36,6 +36,14 @@ struct ResticRunnerStubTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func resticHasAProcessGroupOfItsOwn() async throws {
+        try await withStub(#"[ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] && echo own >group"#) { runner, folder in
+            _ = await runner.run(backup, in: repository)
+            #expect(FileManager.default.fileExists(atPath: folder.path + "/group"))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func resticGetsOnlyTheListedEnvironmentAndNoSecretInItsArguments() async throws {
         setenv("AWS_PROFILE", "stray", 1)
         setenv("RESTIC_PASSWORD_COMMAND", "stray", 1)
@@ -64,6 +72,21 @@ struct ResticRunnerStubTests {
             _ = await runner.run(command, in: target)
             let withKey = try read("env")
             #expect(withKey.hasPrefix("AWS_ACCESS_KEY_ID=AKIAEXAMPLEID\nAWS_SECRET_ACCESS_KEY=example/secret\nHOME="))
+        }
+    }
+
+    /// restic finds a file by its name's bytes, so å must arrive as it was
+    /// given.
+    @Test(.timeLimit(.minutes(1)))
+    func argumentsAndThePasswordKeepTheirBytes() async throws {
+        try await withStub(#"printf %s "$3" | xxd -p >argument; printf %s "$RESTIC_PASSWORD" | xxd -p >password"#) { runner, folder in
+            func read(_ name: String) throws -> String { try String(contentsOf: folder.appending(path: name), encoding: .utf8) }
+            var target = repository
+            target.password = "\u{e5}"
+            _ = await runner.run(ResticCommand(name: "ls", arguments: ["\u{e5}"]), in: target)
+            let argument = try read("argument"), password = try read("password")
+            #expect(argument == "c3a5\n")
+            #expect(password == "c3a5\n")
         }
     }
 
@@ -191,6 +214,24 @@ struct ResticRunnerStubTests {
 /// The bundled restic, on repositories in a temporary folder. `--no-cache`
 /// keeps it out of the user's own restic cache.
 struct BundledResticTests {
+    /// A backup must be recoverable without Svalbard.
+    @Test(.timeLimit(.minutes(1)))
+    func aPasswordWithAccentedLettersOpensTheRepositoryInAShell() async throws {
+        try await withFolder { folder in
+            let repository = ResticRepository(location: folder.path + "/repository", password: "disposable-\u{e5}\u{e4}\u{f6}")
+            let made = await ResticRunner().run(ResticCommand(name: "init", arguments: ["--no-cache"]), in: repository)
+            try #require(made.outcome == .finished, "\(made.errorText)")
+            // The bytes a keyboard types, spelled out for Process, which
+            // would change them.
+            let shell = Process()
+            shell.executableURL = URL(filePath: "/bin/sh")
+            shell.arguments = ["-c", #"RESTIC_PASSWORD="$(printf 'disposable-\303\245\303\244\303\266')" exec "$0" -r "$1" --no-cache cat config >/dev/null 2>&1"#, ResticRunner.bundled.path, repository.location]
+            try shell.run()
+            shell.waitUntilExit()
+            #expect(shell.terminationStatus == 0)
+        }
+    }
+
     private let runner = ResticRunner()
 
     private func withRepository(_ body: (ResticRepository, URL) async throws -> Void) async throws {

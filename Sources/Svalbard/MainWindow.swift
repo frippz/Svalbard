@@ -2,7 +2,8 @@ import SwiftUI
 
 struct MainWindow: View {
     @State private var selection: SidebarItem? = .backupPlans
-    @State private var library = BackupLibrary(scheduler: AppDelegate.shared?.scheduler)
+    @State private var library = BackupLibrary(
+        scheduler: AppDelegate.shared?.scheduler, operations: AppDelegate.shared?.operations)
 
     var body: some View {
         NavigationSplitView {
@@ -15,9 +16,11 @@ struct MainWindow: View {
             // The selection is optional, so the detail needs a fallback.
             switch selection ?? .backupPlans {
             case .backupPlans:
-                BackupPlansView(library: library)
+                BackupPlansView(library: library) { selection = .restores }
             case .destinations:
                 DestinationsView(library: library)
+            case .restores:
+                RestoresView(library: library)
             case let item:
                 ContentUnavailableView {
                     Label(item.emptyTitle, systemImage: item.symbol)

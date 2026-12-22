@@ -22,6 +22,9 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
         var outcome: ResticOutcome
         var unreadable: [BackupError]
         var errorText: String
+        /// The selected items that a restore left out. Optional, so that
+        /// operations saved before it still load.
+        var missing: [String]?
     }
 
     let id: UUID
@@ -41,13 +44,16 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
     /// The backup set a backup is for. `nil` for other operations, and in a
     /// file saved before backups were scheduled.
     var backupSet: UUID?
+    /// What a restore restores. `nil` for other operations.
+    var restore: Restore?
 
-    init(command: ResticCommand, repository: String, savedAt: Date, backupSet: UUID? = nil) {
+    init(command: ResticCommand, repository: String, savedAt: Date, backupSet: UUID? = nil, restore: Restore? = nil) {
         id = UUID()
         self.command = command
         self.repository = repository
         self.savedAt = savedAt
         self.backupSet = backupSet
+        self.restore = restore
     }
 }
 
@@ -70,7 +76,7 @@ extension ResticOperation {
         case .finished: return .end(.finished)
         case .someFilesUnreadable: return .end(.incomplete)
         // Only the user can fix these.
-        case .noRepository, .wrongPassword: return .end(.failed)
+        case .noRepository, .wrongPassword, .restoreFolderMissing, .notRestored: return .end(.failed)
         case .someSnapshotsNotRemoved, .locked, .cancelled, .failed:
             guard failedRuns < retryDelays.count else { return .end(.failed) }
             return .retry(at: now.addingTimeInterval(retryDelays[failedRuns]))
@@ -89,7 +95,7 @@ extension ResticOperation {
         case "backup": ("Backup", state == .incomplete
             ? "These were not backed up:"
             : "Changes since the last complete backup are not backed up.")
-        case "restore": ("Restore", "Files were not restored.")
+        case "restore": ("Restore", "Not every file was restored. The backup was not changed.")
         case "check": ("Check", "The backup could not be verified.")
         case "forget", "prune": ("Removal of Old Snapshots", "Old snapshots were kept; nothing was lost.")
         default: ("restic \(command.name)", "")
@@ -98,8 +104,10 @@ extension ResticOperation {
         case .someFilesUnreadable: "Check that they exist and that Svalbard has Full Disk Access."
         case .noRepository: "Check that the destination is connected and holds this backup."
         case .wrongPassword: "Check the encryption password."
+        case .restoreFolderMissing: "Restore the files again to another folder."
+        case .notRestored: "Browse the snapshot and restore them again."
         case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings and the encryption password."
-        default: "Svalbard tried \(failedRuns) times. Check the destination, then try again."
+        default: "Svalbard tried \(failedRuns) times. Check the destination, then \(command.name == "restore" ? "restore the files" : "try") again."
         }
         return MenuBarStatus.Problem(
             title: state == .incomplete ? "\(what) Incomplete" : "\(what) Failed",
@@ -110,18 +118,20 @@ extension ResticOperation {
 
 extension ResticOperation.Failure {
     init(_ result: ResticResult) {
-        self.init(outcome: result.outcome, unreadable: result.errors, errorText: result.errorText)
+        self.init(outcome: result.outcome, unreadable: result.errors, errorText: result.errorText, missing: result.missing)
     }
 
-    /// Both what could not be read and restic's own text, since a source that
-    /// is missing is named only in the text: see
-    /// `ResticOutcome.someFilesUnreadable`.
+    /// What a restore left out, what could not be read or written, and
+    /// restic's own text, since a source that is missing is named only in the
+    /// text: see `ResticOutcome.someFilesUnreadable`. Each is shortened by
+    /// itself, so many of one never hide the reason in another.
     var summary: String {
         func shorten(_ lines: [String], _ more: String) -> [String] {
             lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
         }
-        let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
         var text = errorText.split(separator: "\n").map(String.init)
+        if outcome == .restoreFolderMissing { text = ["The folder to restore into no longer exists."] }
+        let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
         // Otherwise nothing would say what failed.
         if text.isEmpty, case .failed(let failure) = outcome {
             let line = switch failure {
@@ -131,7 +141,8 @@ extension ResticOperation.Failure {
             }
             text = [line]
         }
-        return (shorten(files, "items") + shorten(text.map(Self.short), "lines")).joined(separator: "\n")
+        let missing = shorten((self.missing ?? []).map(Self.short), "items").joined(separator: ", ")
+        return ((missing.isEmpty ? [] : ["Not restored: \(missing)"]) + shorten(files, "items") + shorten(text.map(Self.short), "lines")).joined(separator: "\n")
     }
 
     /// A menu does not wrap a line, and restic's can be long. Cut in the
