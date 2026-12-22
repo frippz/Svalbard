@@ -67,6 +67,22 @@ struct ResticRunnerStubTests {
         }
     }
 
+    /// restic finds a file by its name's bytes, so å must arrive as it was
+    /// given. The password keeps the form that opens the repositories made so
+    /// far (#77).
+    @Test(.timeLimit(.minutes(1)))
+    func argumentsKeepTheirBytesAndThePasswordItsDecomposedForm() async throws {
+        try await withStub(#"printf %s "$3" | xxd -p >argument; printf %s "$RESTIC_PASSWORD" | xxd -p >password"#) { runner, folder in
+            func read(_ name: String) throws -> String { try String(contentsOf: folder.appending(path: name), encoding: .utf8) }
+            var target = repository
+            target.password = "\u{e5}"
+            _ = await runner.run(ResticCommand(name: "ls", arguments: ["\u{e5}"]), in: target)
+            let argument = try read("argument"), password = try read("password")
+            #expect(argument == "c3a5\n")
+            #expect(password == "61cc8a\n")
+        }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func muchOutputOnBothStreamsDoesNotStallIt() async throws {
         // 200 kB on each, stderr first, then stdout.
