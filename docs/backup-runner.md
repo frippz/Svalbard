@@ -99,7 +99,12 @@ when a backup ends. Evaluating when a destination becomes reachable is planned.
    the marker file the [NAS
    research](research/0007-nas-lifecycle/README.md#disconnected-mount-guards)
    tested. This step comes before every restic command, not only a backup.
-2. Run `restic backup --json` and keep its output.
+2. Run `restic backup --json` and keep its output. It leaves out
+   `.Spotlight-V100` and `.Trashes` directly inside each of the plan's folders:
+   the search index and Trash that macOS keeps at the top of a disk. macOS
+   refused restic both (seen on macOS 27.3; unverified as a guarantee), so
+   every backup of a whole disk would be incomplete. One that is itself a
+   folder of the plan, or holds one, is not left out.
 3. Check the mount and repository ID again.
 4. Ask the repository for the snapshot ID that the backup's summary named.
 5. Record the result.

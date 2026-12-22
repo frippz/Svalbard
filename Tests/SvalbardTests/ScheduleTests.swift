@@ -257,6 +257,26 @@ private func withSetup(restic: URL? = nil, _ body: (Setup) async throws -> Void)
 }
 
 struct BackupSchedulerTests {
+    @Test func eachFolderOfThePlanLeavesOutItsOwn() {
+        let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/", "/a*b"])
+        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+        #expect(command.arguments == [
+            "--exclude", "/.Spotlight-V100", "--exclude", "/.Trashes",
+            "--exclude", #"/a\*b/.Spotlight-V100"#, "--exclude", #"/a\*b/.Trashes"#,
+            "--", "/", "/a*b",
+        ])
+    }
+
+    /// Or the folder would be missing from a backup that says it finished.
+    @Test(arguments: ["/disk/.Trashes", "/disk/.Trashes/", "/disk/.Trashes/mine", "/disk/.Trashes/\u{301}x"])
+    func aFolderOfThePlanIsNeverLeftOut(_ chosen: String) {
+        let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/disk", chosen])
+        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+        let options = command.arguments.prefix { $0 != "--" }
+        #expect(!options.contains("/disk/.Trashes"))
+        #expect(options.contains("/disk/.Spotlight-V100"))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aDueSetIsBackedUpAndTheEndRecordedThenWaitsForItsNextTime() async throws {
         try await withSetup { setup in
@@ -265,7 +285,22 @@ struct BackupSchedulerTests {
             await setup.start()
             await setup.settle()
             // restic's own --json comes first, from the runner.
-            #expect(setup.read("args") == "backup\n--json\n--\n/Users/me/Documents\n/Users/me/-odd\n")
+            #expect(setup.read("args") == """
+                backup
+                --json
+                --exclude
+                /Users/me/Documents/.Spotlight-V100
+                --exclude
+                /Users/me/Documents/.Trashes
+                --exclude
+                /Users/me/-odd/.Spotlight-V100
+                --exclude
+                /Users/me/-odd/.Trashes
+                --
+                /Users/me/Documents
+                /Users/me/-odd
+
+                """)
             #expect(setup.last == [LastBackup(id: set.id, endedAt: setup.clock.now, state: .finished)])
 
             setup.clock.advance(59 * 60)

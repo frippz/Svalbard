@@ -243,8 +243,22 @@ actor BackupScheduler {
     /// The plan's folders as they are now, after `--`, so no folder can be
     /// read as an option.
     static func backupCommand(plan: BackupPlan, destination: Destination) -> ResticCommand {
-        ResticCommand(name: "backup", arguments: destination.resticOptions + ["--"] + plan.folders)
+        let excludes = plan.folders.flatMap { folder in
+            leftOut.map { (folder == "/" ? "" : folder) + "/" + $0 }
+                // Leaving it out would also drop a folder of the plan in it,
+                // without an error (seen with restic 0.20.0). By the bytes,
+                // since "/" and a combining accent are one `Character`.
+                .filter { path in !plan.folders.contains { ($0 + "/").utf8.starts(with: (path + "/").utf8) } }
+                .flatMap { ["--exclude", ResticCommand.escapedPattern($0)] }
+        }
+        return ResticCommand(name: "backup", arguments: destination.resticOptions + excludes + ["--"] + plan.folders)
     }
+
+    /// The search index and Trash that macOS keeps at the top of a disk. It
+    /// refused restic both, which made every backup of a whole disk incomplete
+    /// (seen on macOS 27.3; unverified as a guarantee). Left out only at the
+    /// top of a plan's folder, so nothing of the user's deeper down is.
+    static let leftOut = [".Spotlight-V100", ".Trashes"]
 
     private func loadLastBackups() -> [UUID: LastBackup] {
         let loaded = lastBackups.loadAll()

@@ -52,13 +52,7 @@ struct Restore: Codable, Equatable, Sendable {
     /// the snapshot's folder.
     static func command(_ items: [String], in folder: String, of snapshot: String, to target: String, options: [String]) -> ResticCommand {
         ResticCommand(name: "restore", arguments: options + ["--verify", "--target", target]
-            + items.flatMap { ["--include", "/" + escaped($0)] } + ["--", "\(snapshot):\(folder)"])
-    }
-
-    /// The characters that restic's patterns read as more than themselves:
-    /// https://pkg.go.dev/path/filepath#Match
-    private static func escaped(_ name: String) -> String {
-        name.replacing(#/[\\*?\[]/#) { "\\" + $0.output }
+            + items.flatMap { ["--include", "/" + ResticCommand.escapedPattern($0)] } + ["--", "\(snapshot):\(folder)"])
     }
 }
 

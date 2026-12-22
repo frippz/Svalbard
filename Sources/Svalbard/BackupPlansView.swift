@@ -92,7 +92,7 @@ private struct PlanDetailView: View {
 
     private func form(_ plan: BackupPlan) -> some View {
         Form {
-            Section("Folders") {
+            Section {
                 if plan.folders.isEmpty {
                     Text("No folders yet. Edit the plan to add the folders to back up.")
                         .foregroundStyle(.secondary)
@@ -100,6 +100,11 @@ private struct PlanDetailView: View {
                 ForEach(plan.folders, id: \.self) { folder in
                     Label(folder, systemImage: "folder").textSelection(.enabled)
                 }
+            } header: {
+                Text("Folders")
+            } footer: {
+                Text("A disk’s search index and Trash (\(BackupScheduler.leftOut.formatted())) are not backed up when they are directly inside one of these folders, unless you add them here.")
+                    .foregroundStyle(.secondary)
             }
             ForEach(library.backupSets(of: plan)) { set in
                 BackupSetSection(library: library, backupSet: set)
