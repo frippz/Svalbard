@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }()
 
-    @ObservationIgnored private lazy var operations = OperationRunner(
+    @ObservationIgnored private(set) lazy var operations = OperationRunner(
         store: .app,
         repositories: { try await BackupSets.app.repository(at: $0) },
         onProblems: { [weak self] problems in Task { @MainActor in self?.operationProblems = problems } },

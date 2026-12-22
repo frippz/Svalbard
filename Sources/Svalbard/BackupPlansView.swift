@@ -4,7 +4,8 @@ import SwiftUI
 /// sets.
 struct BackupPlansView: View {
     let library: BackupLibrary
-    @State private var path: [UUID] = []
+    let showRestores: () -> Void
+    @State private var path = NavigationPath()
     @State private var isAdding = false
 
     var body: some View {
@@ -13,6 +14,9 @@ struct BackupPlansView: View {
                 .navigationTitle(SidebarItem.backupPlans.title)
                 .navigationDestination(for: UUID.self) { id in
                     PlanDetailView(library: library, planID: id)
+                }
+                .navigationDestination(for: SnapshotBrowserLink.self) { link in
+                    SnapshotBrowserView(library: library, backupSetID: link.backupSet, showRestores: showRestores)
                 }
                 .toolbar {
                     ToolbarItem {
@@ -212,6 +216,10 @@ private struct BackupSetSection: View {
             LabeledContent("Last Backup", value: lastBackup)
             LabeledContent("Next Backup", value: nextBackup)
             HStack {
+                NavigationLink("Browse Snapshots", value: SnapshotBrowserLink(backupSet: backupSet.id))
+                    .buttonStyle(.bordered)
+                    .disabled(library.destination(backupSet.destinationID) == nil)
+                    .accessibilityIdentifier("browseSnapshots")
                 Spacer()
                 Button("Back Up Now") { Task { await library.backUpNow(backupSet) } }
                     .disabled(library.isBackingUp(backupSet))

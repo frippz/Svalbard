@@ -41,9 +41,9 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .destinations:
             "A destination is where backups are stored: a folder on this Mac, or an Amazon S3 bucket. An S3 bucket also needs the access key saved in Settings."
         case .activity:
-            "Backups, checks and anything that failed will appear here. Svalbard does not back up anything yet."
+            "Backups, checks and anything that failed will appear here."
         case .restores:
-            "Files you restore from a backup will appear here. Restoring is not available yet."
+            "To restore files, open a backup plan and choose Browse Snapshots."
         }
     }
 }

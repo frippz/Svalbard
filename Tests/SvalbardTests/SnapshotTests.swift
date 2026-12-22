@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Svalbard
 
-private func withFolder(_ body: (URL) async throws -> Void) async throws {
+private func withFolder(isolation: isolated (any Actor)? = #isolation, _ body: (URL) async throws -> Void) async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -111,6 +111,44 @@ struct SnapshotReaderTests {
             #expect(items.filter(\.isFolder).map(\.name) == ["sub"])
             #expect(items.filter { !$0.isFolder }.allSatisfy { $0.size == 5 && $0.modified != nil })
             #expect(try FileManager.default.subpathsOfDirectory(atPath: set.repository).sorted() == before)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) @MainActor
+    func anotherFolderOrSnapshotClearsTheSelection() async throws {
+        try await withFolder { folder in
+            let set = backupSet(folder.appending(path: "repository").path)
+            let inner = folder.appending(path: "files/inner")
+            try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+            try Data("hello".utf8).write(to: inner.appending(path: "a"))
+            try await restic("init", in: set.repository)
+            try await restic("backup", ["--", folder.appending(path: "files").path], in: set.repository)
+
+            let browser = SnapshotBrowser(backupSet: set, destination: destination, reader: reader())
+            await browser.loadSnapshots()
+            await browser.loadItems()
+            let start = try #require(browser.place)
+            guard case .loaded(let items) = browser.items, let files = items.first else {
+                Issue.record("nothing listed")
+                return
+            }
+            browser.selection = [files.id]
+            #expect(browser.selectedItems == [files])
+            browser.open(files)
+            #expect(browser.selection.isEmpty && browser.selectedItems.isEmpty)
+            await browser.loadItems()
+            guard case .loaded(let below) = browser.items else {
+                Issue.record("nothing listed")
+                return
+            }
+            #expect(below.map(\.name) == ["inner"])
+            browser.selection = [below[0].id]
+            browser.openEnclosingFolder()
+            #expect(browser.place == start && browser.selection.isEmpty)
+            await browser.loadItems()
+            browser.selection = [files.id]
+            browser.open(start.snapshot)
+            #expect(browser.selection.isEmpty)
         }
     }
 
