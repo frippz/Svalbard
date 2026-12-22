@@ -280,8 +280,8 @@ final class PasswordEntry {
             return "Use at least \(BackupSets.minimumPasswordLength) characters: \(missing) more."
         }
         // Not the strings, which are also equal when å is typed in one and
-        // pasted as "a" and a combining ring in the other: restic compares
-        // the bytes.
+        // pasted as "a" and a combining ring in the other. The bytes decide:
+        // see `ChildProcess`.
         if Array(confirmation.utf8) != Array(password.utf8) { return "The two passwords are not the same." }
         if !copySaved { return "Save a copy of the password somewhere other than this Mac, then confirm it." }
         return nil

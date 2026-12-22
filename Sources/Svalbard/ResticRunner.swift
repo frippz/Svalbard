@@ -72,7 +72,7 @@ struct ResticResult: Equatable, Sendable {
     var outcome: ResticOutcome
     /// The last one a backup printed.
     var summary: BackupSummary?
-    /// What a backup could not read or a restore could not write, except whole sources: see
+    /// What a restore could not write, or a backup could not read, except whole sources: see
     /// `ResticOutcome.someFilesUnreadable`. Without repeats.
     var errors: [BackupError] = []
     /// The selected items that a restore left out.

@@ -103,7 +103,7 @@ struct BackupLibraryTests {
 
 @MainActor
 struct PasswordEntryTests {
-    @Test @MainActor func theSameLettersInOtherBytesAreNotTheSamePassword() {
+    @Test func theSameLettersInOtherBytesAreNotTheSamePassword() {
         let entry = PasswordEntry()
         entry.copySaved = true
         entry.password = "long enough \u{e5}"
