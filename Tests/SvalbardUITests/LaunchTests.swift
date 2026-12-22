@@ -203,7 +203,7 @@ final class LaunchTests: XCTestCase {
         let extra = app.statusItems["Svalbard, needs attention"]
         XCTAssertTrue(extra.waitForExistence(timeout: 10))
         extra.click()
-        for title in ["Backing Up “Photos”…", "NAS Isn't Mounted", "Restoring Older Scans"] {
+        for title in ["“Photos” to Amazon S3", "“Documents” to External Disk", "NAS Isn't Mounted", "Restoring Older Scans"] {
             XCTAssertTrue(extra.menuItems[title].waitForExistence(timeout: 5), title)
         }
         XCTAssertFalse(extra.menuItems["Reconnect NAS"].isEnabled)

@@ -25,6 +25,13 @@ struct BackupPlansView: View {
                     }
                 }
         }
+        // Backups start and end on their own.
+        .task {
+            while !Task.isCancelled {
+                await library.refreshBackups()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         .sheet(isPresented: $isAdding) {
             PlanEditor(library: library, plan: BackupPlan(id: UUID(), name: "", folders: []), isNew: true)
         }
@@ -65,7 +72,9 @@ struct BackupPlansView: View {
     }
 
     private func summary(of plan: BackupPlan) -> String {
-        let sets = library.backupSets(of: plan).count
+        let backupSets = library.backupSets(of: plan)
+        if let active = BackupActivity.summary(of: backupSets.compactMap(library.activity(of:))) { return active }
+        let sets = backupSets.count
         let folders = plan.folders.count == 1 ? "1 folder" : "\(plan.folders.count) folders"
         let destinations = sets == 1 ? "1 destination" : "\(sets) destinations"
         return "\(folders), \(destinations)"
@@ -128,13 +137,6 @@ private struct PlanDetailView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(plan.name)
-        // Backups start and end on their own.
-        .task {
-            while !Task.isCancelled {
-                await library.refreshBackups()
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
         .toolbar {
             ToolbarItem {
                 Button("Edit…") { isEditing = true }
@@ -204,6 +206,7 @@ private struct BackupSetSection: View {
 
     var body: some View {
         Section(library.destination(backupSet.destinationID)?.name ?? "Unknown destination") {
+            if let activity { BackupActivityRow(activity: activity) }
             LabeledContent("Repository") {
                 Text(backupSet.repository).textSelection(.enabled).truncationMode(.middle)
             }
@@ -218,19 +221,25 @@ private struct BackupSetSection: View {
             if case .daily(let hour, let minute) = schedule {
                 DatePicker("At", selection: dailyTime(hour: hour, minute: minute), displayedComponents: .hourAndMinute)
             }
-            LabeledContent("Last Backup", value: lastBackup)
-            LabeledContent("Next Backup", value: nextBackup)
+            LabeledContent("Last Backup", value: library.backups.lastBackups[backupSet.id]?.text() ?? "Never")
+            if activity == nil { LabeledContent("Next Backup", value: nextBackup) }
             // A row of its own: a form makes the whole row the link.
             NavigationLink("Browse Snapshots", value: SnapshotBrowserLink(backupSet: backupSet.id))
                 .disabled(library.destination(backupSet.destinationID) == nil)
                 .accessibilityIdentifier("browseSnapshots")
             HStack {
                 Spacer()
-                Button("Back Up Now") { Task { await library.backUpNow(backupSet) } }
-                    .disabled(library.isBackingUp(backupSet))
+                if let activity {
+                    Button("Cancel Backup") { Task { await library.cancelBackup(of: backupSet) } }
+                        .disabled(activity == .cancelling)
+                } else {
+                    Button("Back Up Now") { Task { await library.backUpNow(backupSet) } }
+                }
             }
         }
     }
+
+    private var activity: BackupActivity? { library.activity(of: backupSet) }
 
     private var schedule: BackupSchedule { backupSet.schedule ?? .manual }
 
@@ -270,27 +279,39 @@ private struct BackupSetSection: View {
         }
     }
 
-    private var lastBackup: String {
-        guard let last = library.backups.lastBackups[backupSet.id] else { return "Never" }
-        let how = switch last.state {
-        case .finished: "completed"
-        case .incomplete: "incomplete"
-        case .failed: "failed"
-        case .cancelled: "cancelled"
-        case .pending: "running"
-        }
-        return "\(last.endedAt.formatted(date: .abbreviated, time: .shortened)), \(how)"
-    }
-
     private var nextBackup: String {
         switch library.backups.next(of: backupSet, now: .now, calendar: .current) {
-        case .backingUp: "Backing up now"
-        case .retrying(let date): "Trying again at \(date.formatted(date: .omitted, time: .shortened))"
         case .manual: "When you choose Back Up Now"
         case .at(let date): date.formatted(date: .abbreviated, time: .shortened)
         case .due(nil): "Due now"
         case .due(let since?): "Due for \((since..<max(since, .now)).formatted(.components(style: .wide, fields: [.day, .hour, .minute])))"
         }
+    }
+}
+
+/// What a backup set's waiting or running backup is doing.
+private struct BackupActivityRow: View {
+    let activity: BackupActivity
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                if case .retrying = activity {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                Text(activity.title).fontWeight(.medium)
+                Spacer()
+                if let percentage = activity.percentage { Text(percentage).monospacedDigit() }
+            }
+            if activity.isRunning { ProgressView(value: activity.fraction).progressViewStyle(.linear) }
+            Text(activity.detail()).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([activity.title, activity.percentage, activity.detail()].compactMap(\.self).joined(separator: ", "))
+        // Without it, the row's role was unknown (seen on macOS 27.3;
+        // unverified as a guarantee).
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityIdentifier("backupActivity")
     }
 }
 

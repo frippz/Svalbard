@@ -41,14 +41,17 @@ final class BackupLibrary {
     @ObservationIgnored private let scheduler: BackupScheduler?
     /// Runs the restores; `nil` as `scheduler`.
     @ObservationIgnored private let operations: OperationRunner?
+    /// After every read, which follows every change made here.
+    @ObservationIgnored private let onLoad: () -> Void
     @ObservationIgnored private let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "backup-sets")
 
-    init(plans: BackupPlanStore = .app, destinations: DestinationStore = .app, sets: BackupSets = .app, scheduler: BackupScheduler?, operations: OperationRunner? = nil) {
+    init(plans: BackupPlanStore = .app, destinations: DestinationStore = .app, sets: BackupSets = .app, scheduler: BackupScheduler?, operations: OperationRunner? = nil, onLoad: @escaping () -> Void = {}) {
         planStore = plans
         destinationStore = destinations
         self.sets = sets
         self.scheduler = scheduler
         self.operations = operations
+        self.onLoad = onLoad
     }
 
     var isCreating: Bool { creating != nil }
@@ -67,6 +70,7 @@ final class BackupLibrary {
         await refreshS3AccessKey()
         await refreshBackups()
         isLoaded = true
+        onLoad()
     }
 
     /// Backups start and end without the window, so it asks again while
@@ -101,9 +105,13 @@ final class BackupLibrary {
         await refreshBackups()
     }
 
-    func isBackingUp(_ backupSet: BackupSet) -> Bool {
-        backups.pending[backupSet.id] != nil
+    func cancelBackup(of backupSet: BackupSet) async {
+        await operations?.cancelBackup(of: backupSet.id)
+        await refreshBackups()
     }
+
+    /// What the backup set's waiting or running backup is doing.
+    func activity(of backupSet: BackupSet) -> BackupActivity? { backups.active[backupSet.id] }
 
     var snapshotReader: SnapshotReader {
         SnapshotReader(restic: sets.restic, repositories: sets.repository(at:))

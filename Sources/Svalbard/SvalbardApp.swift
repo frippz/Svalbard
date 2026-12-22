@@ -63,7 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         onProblems: { [weak self] problems in Task { @MainActor in self?.operationProblems = problems } },
         // At once, not on the main actor: the scheduler must record the end
         // before the operation stops being pending.
-        onEnded: { [endedBackups] in endedBackups.scheduler?.ended($0) })
+        onEnded: { [endedBackups] in endedBackups.scheduler?.ended($0) },
+        onChange: { [weak self] in Task { @MainActor in self?.refreshMenu() } })
 
     /// Made with the runner, which reports to it each backup that ends.
     @ObservationIgnored private(set) lazy var scheduler = BackupScheduler(
@@ -72,10 +73,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         onProblems: { [weak self] problems in Task { @MainActor in self?.scheduleProblems = problems } })
 
     @ObservationIgnored private var operationProblems: [MenuBarStatus.Problem] = [] { didSet { showProblems() } }
-    @ObservationIgnored private var scheduleProblems: [MenuBarStatus.Problem] = [] { didSet { showProblems() } }
+    @ObservationIgnored private var scheduleProblems: [MenuBarStatus.Problem] = [] {
+        didSet {
+            showProblems()
+            // A due backup that could not be added changes no operation, and
+            // the menu would keep a next backup that has passed.
+            refreshMenu()
+        }
+    }
 
     private func showProblems() {
         status.problems = operationProblems + scheduleProblems
+    }
+
+    @ObservationIgnored private var menuRefresh: Task<Void, Never>?
+
+    /// Reads the backup sets for the menu bar extra: when an operation starts
+    /// or ends, when a backup could not be added, when the window changed something, and every second while a
+    /// backup runs. Not otherwise, since the app is always running.
+    func refreshMenu() {
+        // Set only where operations run.
+        guard let scheduler = endedBackups.scheduler else { return }
+        menuRefresh?.cancel()
+        menuRefresh = Task {
+            while true {
+                let menu = await scheduler.menu()
+                guard !Task.isCancelled else { return }
+                var new = status
+                new.backups = menu.backups
+                new.hasUnreadableBackupSets = menu.hasUnreadable
+                if new != status { status = new }
+                guard status.isBackingUp else { return }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     /// Where the runner reports a backup's end: the scheduler, which is made

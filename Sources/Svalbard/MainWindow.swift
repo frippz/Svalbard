@@ -3,7 +3,8 @@ import SwiftUI
 struct MainWindow: View {
     @State private var selection: SidebarItem? = .backupPlans
     @State private var library = BackupLibrary(
-        scheduler: AppDelegate.shared?.scheduler, operations: AppDelegate.shared?.operations)
+        scheduler: AppDelegate.shared?.scheduler, operations: AppDelegate.shared?.operations,
+        onLoad: { AppDelegate.shared?.refreshMenu() })
 
     var body: some View {
         NavigationSplitView {

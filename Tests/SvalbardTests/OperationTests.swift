@@ -134,6 +134,12 @@ private final class Problems: Sendable {
     func set(_ problems: [MenuBarStatus.Problem]) { all.withLock { $0 = problems } }
 }
 
+private final class Ended: Sendable {
+    private let all = Mutex<[ResticOperation]>([])
+    var list: [ResticOperation] { all.withLock { $0 } }
+    func append(_ operation: ResticOperation) { all.withLock { $0.append(operation) } }
+}
+
 /// The runner with a shell script in restic's place, in a folder of its own.
 struct OperationRunnerTests {
     private struct Setup {
@@ -142,6 +148,7 @@ struct OperationRunnerTests {
         let stub: URL
         let clock = Clock()
         let problems = Problems()
+        let ended = Ended()
 
         func script(_ text: String) throws {
             try Data("#!/bin/sh\ncd '\(folder.path)'\n\(text)\n".utf8).write(to: stub)
@@ -149,13 +156,14 @@ struct OperationRunnerTests {
         }
 
         func runner() -> OperationRunner {
-            let clock = clock, problems = problems
+            let clock = clock, problems = problems, ended = ended
             return OperationRunner(
                 store: store,
                 restic: ResticRunner(executable: stub, gracePeriod: .seconds(5)),
                 repositories: { ResticRepository(location: $0, password: "the password") },
                 now: { clock.now },
-                onProblems: problems.set)
+                onProblems: problems.set,
+                onEnded: ended.append)
         }
 
         func read(_ name: String) -> String {
@@ -331,6 +339,90 @@ struct OperationRunnerTests {
             #expect(setup.read("runs") == "run\n")
             #expect(await runner.all().isEmpty)
             #expect(setup.store.loadAll().items.isEmpty)
+            #expect(setup.problems.list.isEmpty)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRunningBackupsProgressIsKeptUntilItsRunEnds() async throws {
+        try await withSetup { setup in
+            try setup.script(#"""
+                [ -e second ] && { touch started2; while [ ! -e go2 ]; do sleep 0.05; done; exit 0; }
+                touch second
+                echo '{"message_type":"status","percent_done":0.25,"total_files":2,"total_bytes":200,"bytes_done":50,"seconds_remaining":90}'
+                touch started
+                while [ ! -e go ]; do sleep 0.05; done
+                exit 1
+                """#)
+            func go(_ name: String) { FileManager.default.createFile(atPath: setup.folder.appending(path: name).path, contents: nil) }
+            let set = UUID()
+            let runner = setup.runner()
+            await runner.start()
+            try await runner.add(backup, to: "/r", backupSet: set)
+            #expect(await runner.backups()[set] == .calculatingSize)
+            try await setup.waitFor("started")
+            // The clock moves until the message has been read and 3 seconds
+            // have passed since.
+            while await runner.backups()[set] != .backingUp(.init(bytesDone: 50, bytesTotal: 200, secondsLeft: 90)) {
+                try await Task.sleep(for: .milliseconds(20))
+                setup.clock.advance(1)
+            }
+
+            go("go")
+            await runner.idle()
+            #expect(await runner.backups()[set] == .retrying(at: setup.clock.now + 5 * minute))
+
+            // The next run starts without the earlier one's progress.
+            setup.clock.advance(5 * minute)
+            await runner.startDue()
+            try await setup.waitFor("started2")
+            #expect(await runner.backups()[set] == .calculatingSize)
+            go("go2")
+            await runner.idle()
+            #expect(await runner.backups().isEmpty)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aBackupIsCancelledWhileItRunsWaitsOrIsToBeTriedAgain() async throws {
+        try await withSetup { setup in
+            // Stops only once "go" is there, as restic can take a while.
+            try setup.script(#"""
+                echo run >>runs
+                [ -e fail ] && exit 1
+                trap 'while [ ! -e go ]; do sleep 0.05; done; exit 130' INT
+                touch started
+                while :; do sleep 0.05; done
+                """#)
+            let running = UUID(), waiting = UUID(), retrying = UUID()
+            let runner = setup.runner()
+            await runner.start()
+            FileManager.default.createFile(atPath: setup.folder.appending(path: "fail").path, contents: nil)
+            try await runner.add(backup, to: "/other", backupSet: retrying)
+            await runner.idle()
+            try FileManager.default.removeItem(at: setup.folder.appending(path: "fail"))
+            try await runner.add(backup, to: "/r", backupSet: running)
+            try await setup.waitFor("started")
+            setup.clock.advance(1)
+            try await runner.add(backup, to: "/r", backupSet: waiting)
+            #expect(await runner.backups() == [
+                running: .calculatingSize, waiting: .waiting, retrying: .retrying(at: start + 5 * minute),
+            ])
+
+            await runner.cancelBackup(of: waiting)
+            await runner.cancelBackup(of: retrying)
+            #expect(await runner.backups() == [running: .calculatingSize])
+            await runner.cancelBackup(of: running)
+            #expect(await runner.backups() == [running: .cancelling])
+            FileManager.default.createFile(atPath: setup.folder.appending(path: "go").path, contents: nil)
+            await runner.idle()
+
+            setup.clock.advance(120 * minute)
+            await runner.startDue()
+            await runner.idle()
+            #expect(setup.read("runs") == "run\nrun\n")
+            #expect(await runner.all().isEmpty)
+            #expect(setup.ended.list.map(\.state) == [.cancelled, .cancelled, .cancelled])
             #expect(setup.problems.list.isEmpty)
         }
     }

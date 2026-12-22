@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The menu bar extra's menu. Actions that need a backup engine are disabled
-/// until there is one.
+/// The menu bar extra's menu. Actions that are not built yet are disabled.
 struct MenuBarMenu: View {
     let status: MenuBarStatus
     @Environment(\.openWindow) private var openWindow
@@ -11,11 +10,17 @@ struct MenuBarMenu: View {
         // The headings open Svalbard, since a row without an action was drawn
         // as faint as a disabled command, whatever its style (seen on macOS
         // 27.3; unverified as a guarantee).
-        Button(status.activityTitle, action: openSvalbard)
-        ForEach(status.activityDetails(), id: \.self) { Text($0) }
-        Divider()
+        if let notice = status.notice {
+            Button(notice, action: openSvalbard)
+            Divider()
+        }
+        // By position here and below, since two may read the same.
+        ForEach((status.backups ?? []).enumerated(), id: \.offset) { _, backup in
+            Button(backup.title, action: openSvalbard)
+            ForEach(backup.details().enumerated(), id: \.offset) { _, line in Text(line) }
+            Divider()
+        }
 
-        // By position, since two problems or restores may read the same.
         ForEach(status.problems.enumerated(), id: \.offset) { _, problem in
             Button(action: openSvalbard) {
                 Label {
@@ -75,8 +80,13 @@ struct MenuBarGlyph: View {
     @Environment(\.openSettings) private var openSettings
     @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.general
 
+    private var image: NSImage {
+        if status.needsAttention { return .menuBarGlyphWithWarning }
+        return status.isBackingUp ? .menuBarGlyphWithArrow : NSImage(resource: .menuBarGlyph)
+    }
+
     var body: some View {
-        Image(nsImage: status.needsAttention ? .menuBarGlyphWithDot : NSImage(resource: .menuBarGlyph))
+        Image(nsImage: image)
             .accessibilityLabel(status.accessibilityLabel)
             // Every launch by the user shows the main window. With macOS set to
             // reopen windows, Svalbard launched without one after it had quit
@@ -103,25 +113,78 @@ struct MenuBarGlyph: View {
 }
 
 extension NSImage {
+    /// A template image, as the plain glyph is.
+    static let menuBarGlyphWithArrow: NSImage = {
+        let image = menuBarGlyph(color: .black) {
+            NSBezierPath(ovalIn: NSRect(x: 15.4, y: -0.6, width: 11.2, height: 11.2)).fill()
+        } badge: {
+            let arrow = NSBezierPath(points: [(21, 9.5), (21, 1.5)])
+            arrow.append(NSBezierPath(points: [(17.6, 4.7), (21, 1.3), (24.4, 4.7)]))
+            arrow.stroke(width: 1.9)
+        }
+        image.isTemplate = true
+        return image
+    }()
+
     /// Not a template image, since the system ignores a template's colours
     /// (https://developer.apple.com/documentation/appkit/nsimage/istemplate).
     /// The label colour is read when the image is drawn, so it can follow the
     /// menu bar; seen in a dark one on macOS 27.3, unverified in a light one.
-    static let menuBarGlyphWithDot: NSImage = {
-        let glyph = NSImage(resource: .menuBarGlyph)
-        return NSImage(size: glyph.size, flipped: false) { bounds in
-            glyph.draw(in: bounds)
-            NSColor.labelColor.set()
-            bounds.fill(using: .sourceIn)
-
-            let dot = NSRect(x: bounds.maxX - 8, y: bounds.maxY - 8, width: 8, height: 8)
-            // A gap, so the dot stays apart from the glyph without colour.
-            NSGraphicsContext.current?.compositingOperation = .clear
-            NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
-            NSColor.systemOrange.setFill()
-            NSBezierPath(ovalIn: dot).fill()
-            return true
+    static let menuBarGlyphWithWarning: NSImage = {
+        let triangle = NSBezierPath(points: [(20.5, 0.9), (25.4, 9.4), (15.6, 9.4)])
+        triangle.close()
+        return menuBarGlyph(color: .labelColor) {
+            triangle.fill()
+            triangle.stroke(width: 4.4)
+        } badge: {
+            NSColor.systemOrange.set()
+            triangle.fill()
+            triangle.stroke(width: 1.6)
+            NSColor.white.set()
+            NSBezierPath(points: [(20.5, 3.7), (20.5, 6.2)]).stroke(width: 1.5)
+            NSBezierPath(points: [(20.5, 8.5), (20.5, 8.51)]).stroke(width: 1.5)
         }
     }()
+
+    /// The glyph with a badge at its top right. Coordinates are the glyph
+    /// file's, from its top left; the image is 2 points wider and 1 higher.
+    ///
+    /// - Parameter gap: cut from the glyph, so the badge stays apart from it
+    ///   without colour.
+    private static func menuBarGlyph(color: NSColor, gap: @escaping () -> Void, badge: @escaping () -> Void) -> NSImage {
+        let glyph = NSImage(resource: .menuBarGlyph)
+        let size = NSSize(width: glyph.size.width + 2, height: glyph.size.height + 1)
+        return NSImage(size: size, flipped: true) { bounds in
+            glyph.draw(
+                in: NSRect(x: 0, y: 1, width: glyph.size.width, height: glyph.size.height),
+                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            color.set()
+            bounds.fill(using: .sourceIn)
+
+            let context = NSGraphicsContext.current
+            context?.cgContext.translateBy(x: 0, y: 1)
+            context?.compositingOperation = .clear
+            gap()
+            context?.compositingOperation = .sourceOver
+            badge()
+            return true
+        }
+    }
+}
+
+extension NSBezierPath {
+    fileprivate convenience init(points: [(x: Double, y: Double)]) {
+        self.init()
+        for (index, point) in points.enumerated() {
+            let point = NSPoint(x: point.x, y: point.y)
+            if index == 0 { move(to: point) } else { line(to: point) }
+        }
+    }
+
+    fileprivate func stroke(width: Double) {
+        lineWidth = width
+        lineCapStyle = .round
+        lineJoinStyle = .round
+        stroke()
+    }
 }
