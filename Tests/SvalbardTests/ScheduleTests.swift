@@ -257,6 +257,26 @@ private func withSetup(restic: URL? = nil, _ body: (Setup) async throws -> Void)
 }
 
 struct BackupSchedulerTests {
+    @Test func eachFolderOfThePlanLeavesOutItsOwn() {
+        let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/", "/a*b"])
+        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+        #expect(command.arguments == [
+            "--exclude", "/.Spotlight-V100", "--exclude", "/.Trashes",
+            "--exclude", #"/a\*b/.Spotlight-V100"#, "--exclude", #"/a\*b/.Trashes"#,
+            "--", "/", "/a*b",
+        ])
+    }
+
+    /// Or the folder would be missing from a backup that says it finished.
+    @Test(arguments: ["/disk/.Trashes", "/disk/.Trashes/", "/disk/.Trashes/mine"])
+    func aFolderOfThePlanIsNeverLeftOut(_ chosen: String) {
+        let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/disk", chosen])
+        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+        let options = command.arguments.prefix { $0 != "--" }
+        #expect(!options.contains("/disk/.Trashes"))
+        #expect(options.contains("/disk/.Spotlight-V100"))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aDueSetIsBackedUpAndTheEndRecordedThenWaitsForItsNextTime() async throws {
         try await withSetup { setup in

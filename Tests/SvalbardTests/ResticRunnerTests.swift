@@ -303,7 +303,8 @@ struct BundledResticTests {
     @Test(.timeLimit(.minutes(1)))
     func theSearchIndexAndTrashAtTheTopAreLeftOut() async throws {
         try await withRepository { repository, files in
-            let odd = files.appending(path: #"[a]*?\"#)
+            // The last [ and a combining accent are one character to Swift.
+            let odd = files.appending(path: #"[a]*?\"# + "[\u{301}")
             let plan = BackupPlan(id: UUID(), name: "Plan", folders: [odd.path])
             let deeper = BackupScheduler.leftOut.map { odd.appending(path: "copied disk/\($0)") }
             let top = BackupScheduler.leftOut.map { odd.appending(path: $0) }
@@ -324,18 +325,10 @@ struct BundledResticTests {
 
             chmod(deeper[0].path, 0)
             defer { chmod(deeper[0].path, 0o700) }
-            #expect(await runner.run(command, in: repository).errors.map(\.item) == [deeper[0].path])
+            let incomplete = await runner.run(command, in: repository)
+            #expect(incomplete.outcome == .someFilesUnreadable)
+            #expect(incomplete.errors.map(\.item) == [deeper[0].path])
         }
-    }
-
-    @Test func eachFolderOfThePlanLeavesOutItsOwn() {
-        let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/", "/a*b"])
-        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
-        #expect(command.arguments == [
-            "--exclude", "/.Spotlight-V100", "--exclude", "/.Trashes",
-            "--exclude", #"/a\*b/.Spotlight-V100"#, "--exclude", #"/a\*b/.Trashes"#,
-            "--", "/", "/a*b",
-        ])
     }
 
     @Test(.timeLimit(.minutes(1)))

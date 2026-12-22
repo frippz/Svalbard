@@ -103,7 +103,8 @@ when a backup ends. Evaluating when a destination becomes reachable is planned.
    `.Spotlight-V100` and `.Trashes` directly inside each of the plan's folders:
    the search index and Trash that macOS keeps at the top of a disk. macOS
    refused restic both (seen on macOS 27.3; unverified as a guarantee), so
-   every backup of a whole disk would be incomplete.
+   every backup of a whole disk would be incomplete. One that is itself a
+   folder of the plan, or holds one, is not left out.
 3. Check the mount and repository ID again.
 4. Ask the repository for the snapshot ID that the backup's summary named.
 5. Record the result.

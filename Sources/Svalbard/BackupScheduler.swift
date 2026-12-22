@@ -244,15 +244,18 @@ actor BackupScheduler {
     /// read as an option.
     static func backupCommand(plan: BackupPlan, destination: Destination) -> ResticCommand {
         let excludes = plan.folders.flatMap { folder in
-            leftOut.flatMap { ["--exclude", ResticCommand.escapedPattern(folder == "/" ? "/\($0)" : "\(folder)/\($0)")] }
+            leftOut.map { (folder == "/" ? "" : folder) + "/" + $0 }
+                // restic would leave out a folder of the plan in it, silently.
+                .filter { path in !plan.folders.contains { ($0 + "/").hasPrefix(path + "/") } }
+                .flatMap { ["--exclude", ResticCommand.escapedPattern($0)] }
         }
         return ResticCommand(name: "backup", arguments: destination.resticOptions + excludes + ["--"] + plan.folders)
     }
 
-    /// What macOS keeps at the top of a disk and does not let restic read: its
-    /// search index and Trash. Every backup of a whole disk would be
-    /// incomplete (#79). Only at the top of a plan's folder, so nothing of the
-    /// user's deeper down is left out.
+    /// The search index and Trash that macOS keeps at the top of a disk. It
+    /// refused restic both, which made every backup of a whole disk incomplete
+    /// (seen on macOS 27.3; unverified as a guarantee). Left out only at the
+    /// top of a plan's folder, so nothing of the user's deeper down is.
     static let leftOut = [".Spotlight-V100", ".Trashes"]
 
     private func loadLastBackups() -> [UUID: LastBackup] {
