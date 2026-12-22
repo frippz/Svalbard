@@ -1,0 +1,130 @@
+import Foundation
+import OSLog
+
+/// What a restore restores and where to. Saved with its operation, so the
+/// Restores section can show it after the plan or destination is renamed.
+struct Restore: Codable, Equatable, Sendable {
+    var plan: String
+    var destination: String
+    var snapshot: String
+    var snapshotTime: Date
+    /// The names of the items, which are all in one folder of the snapshot.
+    var items: [String]
+    /// The new folder they are restored into.
+    var folder: String
+
+    var folderExists: Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder) && isFolder.boolValue
+    }
+
+    /// The items that are not in the folder. Does not follow links, since a
+    /// restored one may lead nowhere.
+    var missingItems: [String] {
+        items.filter { (try? FileManager.default.attributesOfItem(atPath: folder + "/" + $0)) == nil }
+    }
+
+    /// `--verify` reads every restored file again and compares it with the
+    /// backup. A pattern that starts with a slash matches only at the top of
+    /// the snapshot's folder.
+    static func command(_ items: [String], in folder: String, of snapshot: String, to target: String, options: [String]) -> ResticCommand {
+        ResticCommand(name: "restore", arguments: options + ["--verify", "--target", target]
+            + items.flatMap { ["--include", "/" + escaped($0)] } + ["--", "\(snapshot):\(folder)"])
+    }
+
+    /// The characters that restic's patterns read as more than themselves:
+    /// https://pkg.go.dev/path/filepath#Match
+    private static func escaped(_ name: String) -> String {
+        name.replacing(#/[\\*?\[]/#) { "\\" + $0.output }
+    }
+}
+
+/// Starts restores, each into a new folder of its own.
+struct Restorer: Sendable {
+    enum Failure: Error, LocalizedError {
+        case noItems
+        case inRepository
+        case folderNotMade(reason: String)
+        case notSaved(reason: String)
+
+        var errorDescription: String? {
+            switch self {
+            case .noItems: "Select the files or folders to restore."
+            case .inRepository: "This folder holds backups. Choose a folder outside them."
+            case .folderNotMade(let reason): "Svalbard could not make a folder there: \(reason) Choose another folder."
+            case .notSaved(let reason): "Svalbard could not save the restore to start it: \(reason) Check that Svalbard can write to its folder in Application Support, then try again."
+            }
+        }
+    }
+
+    let operations: OperationRunner
+    let sets: BackupSetStore
+    /// Tests keep restic out of the user's own cache.
+    var options: [String] = []
+
+    /// - Parameter parent: where the user chose to restore to.
+    @discardableResult
+    func restore(
+        _ items: [SnapshotItem], in folder: String, of snapshot: Snapshot,
+        from backupSet: BackupSet, plan: String, at destination: Destination, to parent: URL
+    ) async throws -> ResticOperation.ID {
+        do {
+            guard !items.isEmpty else { throw Failure.noItems }
+            guard !isInRepository(parent) else { throw Failure.inRepository }
+            let target = try makeFolder(named: Self.folderName(plan: plan, time: snapshot.time), in: parent)
+            let names = items.map(\.name)
+            let command = Restore.command(names, in: folder, of: snapshot.id, to: target.path, options: destination.resticOptions + options)
+            do {
+                let id = try await operations.add(command, to: backupSet.repository, restore: Restore(
+                    plan: plan, destination: destination.name, snapshot: snapshot.id, snapshotTime: snapshot.time,
+                    items: names, folder: target.path))
+                Self.logger.notice("Restore \(id, privacy: .public) of \(names.count, privacy: .public) items from snapshot \(snapshot.id, privacy: .public)")
+                return id
+            } catch {
+                // Only when it is still empty.
+                rmdir(target.path)
+                throw Failure.notSaved(reason: error.localizedDescription)
+            }
+        } catch {
+            Self.logger.error("No restore was started: \(error.localizedDescription, privacy: .private)")
+            throw error
+        }
+    }
+
+    /// Restored files would be written among a repository's own.
+    private func isInRepository(_ folder: URL) -> Bool {
+        func parts(_ path: String) -> [String] {
+            URL(filePath: path).resolvingSymlinksInPath().pathComponents.map { $0.lowercased() }
+        }
+        let folder = parts(folder.path)
+        return sets.loadAll().items.contains { $0.repository.hasPrefix("/") && folder.starts(with: parts($0.repository)) }
+    }
+
+    /// A folder that did not exist, so no file in it can be overwritten.
+    private func makeFolder(named name: String, in parent: URL) throws -> URL {
+        for number in 1...1000 {
+            let folder = parent.appending(path: number == 1 ? name : "\(name) \(number)", directoryHint: .isDirectory)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+                return folder
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                continue
+            } catch {
+                throw Failure.folderNotMade(reason: error.localizedDescription)
+            }
+        }
+        throw Failure.folderNotMade(reason: "Too many folders are named \(name).")
+    }
+
+    static func folderName(plan: String, time: Date) -> String {
+        let safe = plan.replacing(#/[\/:]/#, with: "-").trimmingPrefix(#/\.+/#).prefix(60)
+        // Local time, as the browser shows it, without the colon that Finder
+        // shows as a slash.
+        let day = time.formatted(.verbatim(
+            "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits)",
+            locale: Locale(identifier: "en_US_POSIX"), timeZone: .current, calendar: Calendar(identifier: .gregorian)))
+        return "\(safe.isEmpty ? "Files" : safe) restored from \(day)"
+    }
+
+    private static let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "restores")
+}

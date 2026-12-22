@@ -41,6 +41,9 @@ enum ResticOutcome: Codable, Equatable, Sendable {
     case wrongPassword
     /// The caller cancelled the run.
     case cancelled
+    /// Svalbard's own checks of a restore, which restic does not make.
+    case restoreFolderMissing
+    case notRestored([String])
     case failed(Failure)
 
     enum Failure: Codable, Equatable, Sendable {

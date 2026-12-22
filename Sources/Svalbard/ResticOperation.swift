@@ -41,13 +41,16 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
     /// The backup set a backup is for. `nil` for other operations, and in a
     /// file saved before backups were scheduled.
     var backupSet: UUID?
+    /// What a restore restores. `nil` for other operations.
+    var restore: Restore?
 
-    init(command: ResticCommand, repository: String, savedAt: Date, backupSet: UUID? = nil) {
+    init(command: ResticCommand, repository: String, savedAt: Date, backupSet: UUID? = nil, restore: Restore? = nil) {
         id = UUID()
         self.command = command
         self.repository = repository
         self.savedAt = savedAt
         self.backupSet = backupSet
+        self.restore = restore
     }
 }
 
@@ -70,7 +73,7 @@ extension ResticOperation {
         case .finished: return .end(.finished)
         case .someFilesUnreadable: return .end(.incomplete)
         // Only the user can fix these.
-        case .noRepository, .wrongPassword: return .end(.failed)
+        case .noRepository, .wrongPassword, .restoreFolderMissing, .notRestored: return .end(.failed)
         case .someSnapshotsNotRemoved, .locked, .cancelled, .failed:
             guard failedRuns < retryDelays.count else { return .end(.failed) }
             return .retry(at: now.addingTimeInterval(retryDelays[failedRuns]))
@@ -89,7 +92,7 @@ extension ResticOperation {
         case "backup": ("Backup", state == .incomplete
             ? "These were not backed up:"
             : "Changes since the last complete backup are not backed up.")
-        case "restore": ("Restore", "Files were not restored.")
+        case "restore": ("Restore", "Not every file was restored. The backup was not changed.")
         case "check": ("Check", "The backup could not be verified.")
         case "forget", "prune": ("Removal of Old Snapshots", "Old snapshots were kept; nothing was lost.")
         default: ("restic \(command.name)", "")
@@ -98,6 +101,8 @@ extension ResticOperation {
         case .someFilesUnreadable: "Check that they exist and that Svalbard has Full Disk Access."
         case .noRepository: "Check that the destination is connected and holds this backup."
         case .wrongPassword: "Check the encryption password."
+        case .restoreFolderMissing: "Restore the files again to another folder."
+        case .notRestored: "Browse the snapshot and restore them again."
         case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings and the encryption password."
         default: "Svalbard tried \(failedRuns) times. Check the destination, then try again."
         }
@@ -119,6 +124,12 @@ extension ResticOperation.Failure {
     var summary: String {
         func shorten(_ lines: [String], _ more: String) -> [String] {
             lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
+        }
+        switch outcome {
+        case .restoreFolderMissing: return "The folder to restore into no longer exists."
+        case .notRestored(let names):
+            return "Not restored: " + shorten(names.map(Self.short), "items").joined(separator: ", ")
+        default: break
         }
         let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
         var text = errorText.split(separator: "\n").map(String.init)

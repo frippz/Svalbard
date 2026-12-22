@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Owns every operation, and finishes each by starting its next run after a
 /// quit, crash, relaunch or failure: docs/backup-runner.md#shape. One restic
@@ -23,6 +24,9 @@ actor OperationRunner {
     private var quitting = false
     private var starting = false
     private var launched = false
+    /// The running restores' latest progress. Written outside the actor, as
+    /// restic prints it.
+    private let progress = Progress()
 
     init(
         store: OperationStore,
@@ -79,8 +83,8 @@ actor OperationRunner {
     /// Saves the operation, and starts it when its repository is free. Throws
     /// when it cannot be saved, and then it never starts.
     @discardableResult
-    func add(_ command: ResticCommand, to repository: String, backupSet: BackupSet.ID? = nil) throws -> ResticOperation.ID {
-        let operation = ResticOperation(command: command, repository: repository, savedAt: now(), backupSet: backupSet)
+    func add(_ command: ResticCommand, to repository: String, backupSet: BackupSet.ID? = nil, restore: Restore? = nil) throws -> ResticOperation.ID {
+        let operation = ResticOperation(command: command, repository: repository, savedAt: now(), backupSet: backupSet, restore: restore)
         try store.save(operation)
         operations[operation.id] = operation
         Self.logger.notice("Operation \(operation.id, privacy: .public) saved: restic \(command.name, privacy: .public)")
@@ -104,6 +108,27 @@ actor OperationRunner {
             operations[id] = operation
             onEnded(operation)
             keep(operation)
+            // What waited behind it.
+            startDue()
+        }
+    }
+
+    /// Takes an ended restore off the list. Restored files stay.
+    func removeRestore(_ id: ResticOperation.ID) throws {
+        guard let operation = operations[id], operation.restore != nil, operation.state != .pending else { return }
+        try store.remove(id)
+        operations[id] = nil
+        Self.logger.notice("Restore \(id, privacy: .public) removed from the list")
+        reportProblems()
+    }
+
+    /// Every restore, newest first, and how far the running ones are.
+    func restores() -> [RestoreProgress] {
+        all().reversed().compactMap { operation in
+            guard operation.restore != nil else { return nil }
+            return RestoreProgress(
+                operation: operation, isRunning: runs[operation.id] != nil,
+                status: progress.all.withLock { $0[operation.id] })
         }
     }
 
@@ -164,14 +189,31 @@ actor OperationRunner {
     private func run(_ id: ResticOperation.ID) async {
         guard let operation = operations[id] else { return }
         // While data moves: docs/backup-runner.md#sleep-wake-and-quit.
-        let release = operation.command.isBackup ? keepAwake.hold("Backing up") : nil
+        let release = if operation.restore != nil {
+            keepAwake.hold("Restoring files")
+        } else {
+            operation.command.isBackup ? keepAwake.hold("Backing up") : nil
+        }
         defer { release?() }
-        let result: ResticResult
+        // Made when the user chose it. restic would make it again, such as
+        // on the empty mount point of a disk that is gone.
+        if let restore = operation.restore, !restore.folderExists {
+            ended(id, ResticResult(outcome: .restoreFolderMissing))
+            return
+        }
+        var result: ResticResult
         do {
             let repository = try await repositories(operation.repository)
-            result = await restic.run(operation.command, in: repository, onStart: { process in
+            result = await restic.run(operation.command, in: repository, onMessage: { [progress] message in
+                guard case .restoreStatus(let status) = message else { return }
+                progress.all.withLock { $0[id] = status }
+            }, onStart: { process in
                 await self.started(id, process)
             })
+            // restic exits 0 also when it found nothing to restore.
+            if result.outcome == .finished, let missing = operation.restore?.missingItems, !missing.isEmpty {
+                result.outcome = .notRestored(missing)
+            }
         } catch {
             // The error itself could carry a secret, as Keychain errors can.
             result = ResticResult(outcome: Task.isCancelled
@@ -190,6 +232,7 @@ actor OperationRunner {
 
     private func ended(_ id: ResticOperation.ID, _ result: ResticResult) {
         runs[id] = nil
+        progress.all.withLock { $0[id] = nil }
         guard var operation = operations[id] else { return }
         operation.currentRun = nil
         defer {
@@ -228,9 +271,11 @@ actor OperationRunner {
 
     /// Writes the operation to disk, or removes it once nothing is left to
     /// show. Failed and incomplete ones stay, so they are shown after a
-    /// relaunch too.
+    /// relaunch too, and so does a restore, until the user removes it.
     private func keep(_ operation: ResticOperation) {
         switch operation.state {
+        case .finished where operation.restore != nil, .cancelled where operation.restore != nil:
+            save(operation)
         case .finished, .cancelled:
             operations[operation.id] = nil
             do { try store.remove(operation.id) } catch {
@@ -297,7 +342,21 @@ actor OperationRunner {
         kill(saved.id, SIGKILL)
     }
 
+    private final class Progress: Sendable {
+        let all = Mutex<[ResticOperation.ID: RestoreStatus]>([:])
+    }
+
     private static let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "operations")
+}
+
+/// A restore as the Restores section shows it.
+struct RestoreProgress: Sendable, Identifiable {
+    var operation: ResticOperation
+    var isRunning: Bool
+    /// `nil` until restic reports it.
+    var status: RestoreStatus?
+
+    var id: ResticOperation.ID { operation.id }
 }
 
 /// Keeps the Mac from idle sleep until the returned closure is called.
