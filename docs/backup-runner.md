@@ -218,8 +218,9 @@ selected items and the target.
   names are escaped.
 - **`--verify` is always passed,** so restic reads every restored file again
   and compares it with the snapshot
-  ([restore](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/050_restore.rst?plain=1#L85-L90)).
-- **Exit 0 is not enough.** An include that matches nothing also exits 0, so
+  ([restorer.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L645-L692)).
+- **Exit 0 is not enough.** An include that matches nothing also exits 0
+  (seen with restic 0.20.0 on a throwaway repository), so
   Svalbard checks that each selected item is in the target.
 - **A next run** restores into the same folder. If that folder is gone, the
   operation fails at once instead of making it again.
