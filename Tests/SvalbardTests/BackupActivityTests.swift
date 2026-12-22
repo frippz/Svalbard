@@ -69,6 +69,9 @@ struct BackupActivityTextTests {
         #expect(BackupActivity.summary(of: [.cancelling]) == "Cancelling…")
         #expect(BackupActivity.summary(of: [retry]) == "Trying again at \(retryTime)")
         #expect(BackupActivity.summary(of: [progress, .waiting]) == "Backing up to 2 destinations")
+        #expect(BackupActivity.summary(of: [progress, retry]) == "Backing up to 2 destinations")
+        // Nothing is backing up, so it says when the first is tried again.
+        #expect(BackupActivity.summary(of: [.retrying(at: start + 600), retry]) == "Trying again at \(retryTime)")
     }
 
     @Test(arguments: [(29, "29%"), (58, "58%"), (99, "99%")] as [(UInt64, String)])

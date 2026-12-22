@@ -111,14 +111,16 @@ extension BackupActivity {
     /// For a backup plan's row in the list; `nil` without an active backup.
     static func summary(of active: [BackupActivity]) -> String? {
         guard let first = active.first else { return nil }
-        guard active.count == 1 else { return "Backing up to \(active.count) destinations" }
+        let retries = active.compactMap { if case .retrying(let date) = $0 { date } else { nil } }
+        // When all wait for a retry, "backing up" would hide that they failed.
+        guard active.count == 1 || retries.count == active.count else { return "Backing up to \(active.count) destinations" }
         return switch first {
         case .waiting: "Waiting"
         case .calculatingSize: "Backing up"
         case .backingUp(let progress): "Backing up, \(progress.percentage)"
         case .finishing: "Backing up, finishing"
         case .cancelling: "Cancelling…"
-        case .retrying(let date): "Trying again at \(time(date))"
+        case .retrying(let date): "Trying again at \(time(retries.min() ?? date))"
         }
     }
 
