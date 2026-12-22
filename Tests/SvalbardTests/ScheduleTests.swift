@@ -265,7 +265,22 @@ struct BackupSchedulerTests {
             await setup.start()
             await setup.settle()
             // restic's own --json comes first, from the runner.
-            #expect(setup.read("args") == "backup\n--json\n--\n/Users/me/Documents\n/Users/me/-odd\n")
+            #expect(setup.read("args") == """
+                backup
+                --json
+                --exclude
+                /Users/me/Documents/.Spotlight-V100
+                --exclude
+                /Users/me/Documents/.Trashes
+                --exclude
+                /Users/me/-odd/.Spotlight-V100
+                --exclude
+                /Users/me/-odd/.Trashes
+                --
+                /Users/me/Documents
+                /Users/me/-odd
+
+                """)
             #expect(setup.last == [LastBackup(id: set.id, endedAt: setup.clock.now, state: .finished)])
 
             setup.clock.advance(59 * 60)

@@ -8,6 +8,12 @@ struct ResticCommand: Codable, Equatable, Sendable {
     var arguments: [String] = []
 
     var isBackup: Bool { name == "backup" }
+
+    /// Text that a restic pattern matches as it is. These characters would
+    /// mean more: https://pkg.go.dev/path/filepath#Match
+    static func escapedPattern(_ text: String) -> String {
+        text.replacing(#/[\\*?\[]/#) { "\\" + $0.output }
+    }
 }
 
 /// Where a repository is and what opens it.

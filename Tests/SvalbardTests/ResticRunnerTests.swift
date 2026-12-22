@@ -299,6 +299,45 @@ struct BundledResticTests {
         }
     }
 
+    /// As at the top of a disk, where macOS refuses to let restic read them.
+    @Test(.timeLimit(.minutes(1)))
+    func theSearchIndexAndTrashAtTheTopAreLeftOut() async throws {
+        try await withRepository { repository, files in
+            let odd = files.appending(path: #"[a]*?\"#)
+            let plan = BackupPlan(id: UUID(), name: "Plan", folders: [odd.path])
+            let deeper = BackupScheduler.leftOut.map { odd.appending(path: "copied disk/\($0)") }
+            let top = BackupScheduler.leftOut.map { odd.appending(path: $0) }
+            for folder in deeper + top {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data("x".utf8).write(to: folder.appending(path: "in \(folder.lastPathComponent)"))
+            }
+            for folder in top { chmod(folder.path, 0) }
+            // Or the test's folder could not be removed.
+            defer { for folder in top { chmod(folder.path, 0o700) } }
+            var command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+            command.arguments.insert("--no-cache", at: 0)
+
+            let result = await runner.run(command, in: repository)
+            #expect(result.outcome == .finished, "\(result.errors)")
+            // The two deeper down.
+            #expect(result.summary?.totalFilesProcessed == 2)
+
+            chmod(deeper[0].path, 0)
+            defer { chmod(deeper[0].path, 0o700) }
+            #expect(await runner.run(command, in: repository).errors.map(\.item) == [deeper[0].path])
+        }
+    }
+
+    @Test func eachFolderOfThePlanLeavesOutItsOwn() {
+        let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/", "/a*b"])
+        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+        #expect(command.arguments == [
+            "--exclude", "/.Spotlight-V100", "--exclude", "/.Trashes",
+            "--exclude", #"/a\*b/.Spotlight-V100"#, "--exclude", #"/a\*b/.Trashes"#,
+            "--", "/", "/a*b",
+        ])
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aMissingSourceIsNamedInTheErrorText() async throws {
         try await withRepository { repository, files in
