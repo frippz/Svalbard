@@ -111,6 +111,13 @@ final class BackupLibrary {
 
     func backupSet(_ id: UUID) -> BackupSet? { backupSets.first { $0.id == id } }
 
+    func restoreNotStarted(_ error: any Error) {
+        logger.error("No restore was started: \(error.localizedDescription, privacy: .private)")
+        // The restorer's own errors already say what to do.
+        let advice = error is Restorer.Failure || error is BackupScheduler.Failure ? "" : " Try again, or choose another folder."
+        failure = Failure(message: "Nothing was restored. \(error.localizedDescription)\(advice)")
+    }
+
     /// Starts restoring the items into a new folder in `parent`. Returns
     /// whether it was started.
     func restore(_ items: [SnapshotItem], in folder: String, of snapshot: Snapshot, from backupSet: BackupSet, to parent: URL) async -> Bool {
@@ -120,8 +127,7 @@ final class BackupLibrary {
                 items, in: folder, of: snapshot, from: backupSet,
                 plan: plan(backupSet.planID)?.name ?? "", at: destination, to: parent)
         } catch {
-            // The restorer logs it.
-            failure = Failure(message: "Nothing was restored. \(error.localizedDescription)")
+            restoreNotStarted(error)
             return false
         }
         await refreshRestores()

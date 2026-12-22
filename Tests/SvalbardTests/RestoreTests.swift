@@ -176,7 +176,79 @@ struct BundledResticRestoreTests {
     }
 }
 
+extension BundledResticRestoreTests {
+    @Test(.timeLimit(.minutes(1)))
+    func aLaterRunFinishesAReadOnlyFolder() async throws {
+        try await withSetup { setup in
+            let readOnly = setup.source.appending(path: "read-only")
+            try FileManager.default.createDirectory(at: readOnly, withIntermediateDirectories: true)
+            try Data("contents".utf8).write(to: readOnly.appending(path: "a"))
+            chmod(readOnly.path, 0o555)
+            defer { chmod(readOnly.path, 0o755) }
+            let (snapshot, path, items) = try await setup.backUp()
+
+            // One pack holds the file and one the folders. Without either,
+            // the first run fails, and the next must finish.
+            let data = URL(filePath: setup.set.repository).appending(path: "data")
+            let packs = try FileManager.default.subpathsOfDirectory(atPath: data.path)
+                .map { data.appending(path: $0) }.filter { !$0.hasDirectoryPath && (try? Data(contentsOf: $0)) != nil }
+            #expect(packs.count == 2)
+            let runner = setup.runner(bundled: true)
+            await runner.start()
+            for pack in packs {
+                let away = setup.folder.appending(path: "away")
+                try FileManager.default.moveItem(at: pack, to: away)
+                let id = try await Restorer(operations: runner, sets: setup.sets, options: ["--no-cache"]).restore(
+                    items, in: path, of: snapshot, from: setup.set, plan: "Plan", at: destination, to: setup.chosen)
+                await runner.idle()
+                try FileManager.default.moveItem(at: away, to: pack)
+                #expect(await runner.restores().first { $0.id == id }?.operation.nextRun != nil)
+                setup.advance(minutes: 5)
+                await runner.startDue()
+                await runner.idle()
+                let ended = try #require(await runner.restores().first { $0.id == id }?.operation)
+                #expect(ended.state == .finished, "\(ended.lastError?.summary ?? "")")
+                let folder = try #require(ended.restore?.folder) + "/read-only"
+                #expect(FileManager.default.contents(atPath: folder + "/a") == Data("contents".utf8))
+                let permissions = try FileManager.default.attributesOfItem(atPath: folder)[.posixPermissions] as? Int
+                #expect(permissions == 0o555)
+                chmod(folder, 0o755)
+            }
+        }
+    }
+}
+
 struct RestoreOperationTests {
+    @Test func aFailedRestoreNamesWhatIsMissing() async throws {
+        try await withSetup { setup in
+            try setup.script(#"for f in chosen/*; do touch "$f/a"; done; echo broken >&2; exit 1"#)
+            let runner = setup.runner()
+            await runner.start()
+            try await setup.add(["a", "b"], to: runner)
+            await runner.idle()
+            let summary = try #require(await runner.restores().first?.operation.lastError?.summary)
+            #expect(summary == "b: not restored\nbroken")
+        }
+    }
+
+    @Test func moreItemsThanACommandLineHoldsAreRefused() async throws {
+        try await withSetup { setup in
+            try setup.script("exit 0")
+            await #expect(throws: Restorer.Failure.self) {
+                try await setup.add((0..<20_000).map { "a name of about thirty chars \($0)" }, to: setup.runner())
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: setup.chosen.path).isEmpty)
+            #expect(setup.store.loadAll().items.isEmpty)
+        }
+    }
+
+    @Test func anOperationSavedBeforeRestoresExistedStillLoads() throws {
+        let operation = ResticOperation(command: ResticCommand(name: "backup"), repository: "/r", savedAt: Date(timeIntervalSince1970: 0))
+        let saved = try JSONEncoder().encode(operation)
+        #expect(!String(decoding: saved, as: UTF8.self).contains("\"restore\""))
+        #expect(try JSONDecoder().decode(ResticOperation.self, from: saved).restore == nil)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aRestoreWithoutEveryItemFailsAtOnce() async throws {
         try await withSetup { setup in

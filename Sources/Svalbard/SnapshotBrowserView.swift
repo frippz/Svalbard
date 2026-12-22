@@ -43,8 +43,7 @@ private struct SnapshotBrowserContent: View {
             .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
                 switch result {
                 case .success(let folder): restore(to: folder)
-                case .failure(let error):
-                    library.failure = .init(message: "Nothing was restored. \(error.localizedDescription)")
+                case .failure(let error): library.restoreNotStarted(error)
                 }
             }
             .fileDialogMessage("Svalbard makes a new folder here for the restored files. Your existing files are not changed.")

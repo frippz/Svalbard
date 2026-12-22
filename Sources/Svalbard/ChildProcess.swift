@@ -43,7 +43,13 @@ final class ChildProcess: Sendable {
         sigfillset(&all)
         posix_spawnattr_setsigmask(&attributes, &none)
         posix_spawnattr_setsigdefault(&attributes, &all)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        // A process group of its own, as `Process` gives it. In the app's,
+        // launchd would kill restic with a crashed app, before `stopLeftover`
+        // could stop it cleanly:
+        // docs/research/0005-background-execution/README.md#crash-quit-and-cancel
+        posix_spawnattr_setpgroup(&attributes, 0)
+        posix_spawnattr_setflags(&attributes, Int16(
+            POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP))
 
         var argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
         var envp = environment.map { strdup("\($0)=" + Self.decomposed($1)) } + [nil]

@@ -29,7 +29,7 @@ struct SnapshotMessageTests {
             Issue.record("not read as items")
             return
         }
-        #expect(file.size == 0 && file.modified == nil && !file.isFolder)
+        #expect(file.size == nil && file.modified == nil && !file.isFolder)
         #expect(folder.size == nil && folder.isFolder && folder.modified == Date(timeIntervalSince1970: 1_797_916_707))
     }
 
@@ -71,6 +71,19 @@ struct SnapshotReaderTests {
         let result = await ResticRunner().run(
             ResticCommand(name: name, arguments: ["--no-cache"] + arguments), in: ResticRepository(location: repository, password: password))
         try #require(result.outcome == .finished, "\(result.errorText)")
+    }
+
+    @Test func listingAsksForNoLock() async throws {
+        try await withFolder { folder in
+            let stub = folder.appending(path: "restic")
+            try Data("#!/bin/sh\nprintf '%s\\n' \"$@\" >'\(folder.path)/arguments'\necho '[]'\n".utf8).write(to: stub)
+            chmod(stub.path, 0o755)
+            let reader = SnapshotReader(
+                restic: ResticRunner(executable: stub), repositories: { ResticRepository(location: $0, password: "disposable") })
+            _ = try await reader.snapshots(of: backupSet("/r"), at: destination)
+            let arguments = try String(contentsOf: folder.appending(path: "arguments"), encoding: .utf8)
+            #expect(arguments == "snapshots\n--json\n--no-lock\n")
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))

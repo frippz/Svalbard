@@ -80,7 +80,7 @@ struct BackupStatus: Decodable, Equatable, Sendable {
 }
 
 /// How far a restore is. Not whether it succeeded: restic counted a file it
-/// could not write as restored (seen with 0.20.0).
+/// could not write as restored (seen with 0.20.0; unverified as a guarantee).
 struct RestoreStatus: Decodable, Equatable, Sendable {
     var totalFiles: UInt64?
     var filesRestored: UInt64?

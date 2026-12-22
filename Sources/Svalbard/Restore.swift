@@ -24,6 +24,21 @@ struct Restore: Codable, Equatable, Sendable {
         items.filter { (try? FileManager.default.attributesOfItem(atPath: folder + "/" + $0)) == nil }
     }
 
+    /// Lets the next run write into the folders that an earlier one made.
+    /// After an error restic still gives a folder its saved permissions, so a
+    /// read-only one could never get the file it lacks (seen with restic
+    /// 0.20.0; unverified as a guarantee). A run that succeeds sets the saved
+    /// permissions again. Links are not followed.
+    func makeFoldersWritable() {
+        func open(_ folder: String) {
+            var info = stat()
+            guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return }
+            if info.st_mode & S_IRWXU != S_IRWXU { chmod(folder, info.st_mode & 0o7777 | S_IRWXU) }
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] { open(folder + "/" + name) }
+        }
+        open(folder)
+    }
+
     /// `--verify` reads every restored file again and compares it with the
     /// backup. A pattern that starts with a slash matches only at the top of
     /// the snapshot's folder.
@@ -43,6 +58,7 @@ struct Restore: Codable, Equatable, Sendable {
 struct Restorer: Sendable {
     enum Failure: Error, LocalizedError {
         case noItems
+        case tooManyItems
         case inRepository
         case folderNotMade(reason: String)
         case notSaved(reason: String)
@@ -50,6 +66,7 @@ struct Restorer: Sendable {
         var errorDescription: String? {
             switch self {
             case .noItems: "Select the files or folders to restore."
+            case .tooManyItems: "So many items cannot be restored one by one. Go to the enclosing folder and restore the whole folder, or select fewer."
             case .inRepository: "This folder holds backups. Choose a folder outside them."
             case .folderNotMade(let reason): "Svalbard could not make a folder there: \(reason) Choose another folder."
             case .notSaved(let reason): "Svalbard could not save the restore to start it: \(reason) Check that Svalbard can write to its folder in Application Support, then try again."
@@ -71,8 +88,14 @@ struct Restorer: Sendable {
         do {
             guard !items.isEmpty else { throw Failure.noItems }
             guard !isInRepository(parent) else { throw Failure.inRepository }
-            let target = try makeFolder(named: Self.folderName(plan: plan, time: snapshot.time), in: parent)
             let names = items.map(\.name)
+            // macOS limits a program's arguments and environment to
+            // `ARG_MAX`, 1 MiB, counting a pointer for each. Half of it
+            // leaves room for the rest.
+            let size = Restore.command(names, in: folder, of: snapshot.id, to: parent.path, options: [])
+                .arguments.reduce(0) { $0 + $1.utf8.count + 1 + MemoryLayout<Int>.size }
+            guard size < Int(ARG_MAX) / 2 else { throw Failure.tooManyItems }
+            let target = try makeFolder(named: Self.folderName(plan: plan, time: snapshot.time), in: parent)
             let command = Restore.command(names, in: folder, of: snapshot.id, to: target.path, options: destination.resticOptions + options)
             do {
                 let id = try await operations.add(command, to: backupSet.repository, restore: Restore(

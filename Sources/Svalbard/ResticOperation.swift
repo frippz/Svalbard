@@ -104,7 +104,7 @@ extension ResticOperation {
         case .restoreFolderMissing: "Restore the files again to another folder."
         case .notRestored: "Browse the snapshot and restore them again."
         case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings and the encryption password."
-        default: "Svalbard tried \(failedRuns) times. Check the destination, then try again."
+        default: "Svalbard tried \(failedRuns) times. Check the destination, then \(command.name == "restore" ? "restore the files" : "try") again."
         }
         return MenuBarStatus.Problem(
             title: state == .incomplete ? "\(what) Incomplete" : "\(what) Failed",

@@ -36,6 +36,14 @@ struct ResticRunnerStubTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func resticHasAProcessGroupOfItsOwn() async throws {
+        try await withStub(#"[ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] && echo own >group"#) { runner, folder in
+            _ = await runner.run(backup, in: repository)
+            #expect(FileManager.default.fileExists(atPath: folder.path + "/group"))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func resticGetsOnlyTheListedEnvironmentAndNoSecretInItsArguments() async throws {
         setenv("AWS_PROFILE", "stray", 1)
         setenv("RESTIC_PASSWORD_COMMAND", "stray", 1)

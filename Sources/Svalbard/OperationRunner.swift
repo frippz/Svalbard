@@ -196,10 +196,14 @@ actor OperationRunner {
         }
         defer { release?() }
         // Made when the user chose it. restic would make it again, such as
-        // on the empty mount point of a disk that is gone.
-        if let restore = operation.restore, !restore.folderExists {
-            ended(id, ResticResult(outcome: .restoreFolderMissing))
-            return
+        // on the empty mount point of a disk that is gone:
+        // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L381-L385
+        if let restore = operation.restore {
+            guard restore.folderExists else {
+                ended(id, ResticResult(outcome: .restoreFolderMissing))
+                return
+            }
+            await Self.prepare(restore)
         }
         var result: ResticResult
         do {
@@ -210,9 +214,14 @@ actor OperationRunner {
             }, onStart: { process in
                 await self.started(id, process)
             })
-            // restic exits 0 also when it found nothing to restore.
-            if result.outcome == .finished, let missing = operation.restore?.missingItems, !missing.isEmpty {
-                result.outcome = .notRestored(missing)
+            // restic exits 0 also when it found nothing to restore (seen with
+            // 0.20.0; unverified as a guarantee).
+            if let missing = operation.restore?.missingItems, !missing.isEmpty {
+                if result.outcome == .finished {
+                    result.outcome = .notRestored(missing)
+                } else {
+                    result.errors += missing.map { BackupError(item: $0, message: "not restored") }
+                }
             }
         } catch {
             // The error itself could carry a secret, as Keychain errors can.
@@ -222,6 +231,9 @@ actor OperationRunner {
         }
         ended(id, result)
     }
+
+    /// Off the actor, since a restore can hold many folders.
+    @concurrent private static func prepare(_ restore: Restore) async { restore.makeFoldersWritable() }
 
     private func started(_ id: ResticOperation.ID, _ process: ResticProcess) {
         guard var operation = operations[id] else { return }

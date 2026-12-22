@@ -44,7 +44,7 @@ struct SnapshotItem: Decodable, Hashable, Sendable, Identifiable {
     let path: String
     /// restic's word for it, such as `file`, `dir` or `symlink`.
     let type: String
-    /// `nil` for anything but a file; restic leaves out a zero.
+    /// `nil` for anything but a file.
     let size: UInt64?
     let modified: Date?
 
@@ -58,16 +58,16 @@ struct SnapshotItem: Decodable, Hashable, Sendable, Identifiable {
         name = try values.decode(String.self, forKey: .name)
         path = try values.decode(String.self, forKey: .path)
         type = try values.decode(String.self, forKey: .type)
-        let size = try? values.decode(UInt64.self, forKey: .size)
-        self.size = type == "file" ? size ?? 0 : nil
+        size = type == "file" ? try? values.decode(UInt64.self, forKey: .size) : nil
         // Never a reason to hide a file.
         modified = (try? values.decode(String.self, forKey: .modified)).flatMap { Date(restic: $0) }
     }
 }
 
 extension Date {
-    /// A time as restic writes it, to the second. restic writes from none to
-    /// nine digits of a second, which Foundation's parsers do not all take.
+    /// A time as restic writes it, to the second. Go writes from none to nine
+    /// digits of a second, https://pkg.go.dev/time#Time.MarshalJSON, which
+    /// Foundation's parsers do not all take (unverified).
     init?(restic text: String) {
         let whole = text.replacing(#/\.[0-9]+/#, with: "")
         guard let date = try? Date(whole, strategy: Date.ISO8601FormatStyle(timeZoneSeparator: .colon)) else { return nil }
@@ -93,7 +93,7 @@ struct SnapshotReader: Sendable {
                 case .wrongPassword: "The encryption password does not open this backup. Check the encryption password."
                 default: "\(ResticOperation.Failure(result).summary)\nNo backup was changed. Check the destination, then try again."
                 }
-            case .noList: "restic gave no list of snapshots that Svalbard understands. No backup was changed."
+            case .noList: "restic gave no list of snapshots that Svalbard understands. No backup was changed. Try again, or restart Svalbard."
             }
         }
     }
@@ -125,7 +125,7 @@ struct SnapshotReader: Sendable {
         do { repository = try await repositories(backupSet.repository) } catch {
             // Only Svalbard's own text, since a Keychain error could carry
             // the secret.
-            throw Failure.secrets(reason: (error as? BackupSetError)?.localizedDescription ?? "The encryption password or S3 access key could not be read from the Keychain.")
+            throw Failure.secrets(reason: (error as? BackupSetError)?.localizedDescription ?? "The encryption password or S3 access key could not be read from the Keychain. Check the S3 access key in Settings and the encryption password.")
         }
         let messages = Mutex<[ResticMessage]>([])
         let command = ResticCommand(name: name, arguments: destination.resticOptions + options + ["--no-lock"] + arguments)

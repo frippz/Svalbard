@@ -60,7 +60,11 @@ private struct RestoreRow: View {
                             .accessibilityLabel("Remove \(restore.title) from the list")
                     }
                     Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: restore.folder)])
+                        if restore.folderExists {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: restore.folder)])
+                        } else {
+                            library.failure = .init(message: "The folder with the restored files is no longer there. If you did not move it, check that its disk is connected, or restore the files again.")
+                        }
                     }
                     .accessibilityLabel("Show \(restore.title) in Finder")
                 }
@@ -99,7 +103,8 @@ extension RestoreProgress {
             if isRunning {
                 guard let status, let total = status.totalBytes, total > 0 else { return "Restoring…" }
                 func size(_ bytes: UInt64) -> String { Int64(clamping: bytes).formatted(.byteCount(style: .file)) }
-                // All bytes are written before they are read again.
+                // All bytes are written before they are read again:
+                // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/cmd_restore.go#L249-L267
                 if status.fraction == 1 { return "Checking the restored files…" }
                 return "Restoring: \(size(status.bytesRestored ?? 0)) of \(size(total))"
             }

@@ -199,8 +199,11 @@ a running restic first
 
 Browsing runs `restic snapshots --json`, then `restic ls --json` for one folder
 at a time. These are not operations: they only read, nothing needs to finish
-them later, and the user waits for them. They pass `--no-lock`, so they write
-nothing to the repository and can run beside an operation on it. Leaving the
+them later, and the user waits for them. They pass
+[`--no-lock`](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/global/global.go#L99),
+so they write nothing to the repository (seen with restic 0.20.0 on a
+throwaway repository; unverified as a guarantee) and can run beside an
+operation on it. Leaving the
 folder cancels its listing. The repository ID is not checked first yet.
 
 ## Restoring files
@@ -220,13 +223,18 @@ selected items and the target.
   and compares it with the snapshot
   ([restorer.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L645-L692)).
 - **Exit 0 is not enough.** An include that matches nothing also exits 0
-  (seen with restic 0.20.0 on a throwaway repository), so
+  (seen with restic 0.20.0 on a throwaway repository; unverified as a guarantee), so
   Svalbard checks that each selected item is in the target.
 - **A next run** restores into the same folder. If that folder is gone, the
-  operation fails at once instead of making it again.
+  operation fails at once instead of making it again. Svalbard first makes
+  the restored folders writable: after an error restic still gives them their
+  saved permissions, and could not add a file that a read-only one lacks.
+- **Too many items** for one command line are refused before anything is made;
+  the user restores the folder that holds them instead.
 - **File names** reach restic with their bytes unchanged. Foundation's
   `Process` decomposes accented letters in arguments, and restic compares
-  bytes, so it would not find the files.
+  bytes, so it would not find the files (seen on macOS 27.3; unverified as a
+  guarantee).
 
 ## Restoring from Glacier
 
