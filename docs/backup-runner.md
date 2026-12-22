@@ -23,7 +23,8 @@ when the user chooses Back Up Now, as [Scheduling](#scheduling) says, except
 watching for a destination to become reachable and notifying the user. It
 records when each backup ended, and keeps the Mac from idle sleep while a
 backup runs. A backup that exits 0 has only ended: its snapshot is not yet
-confirmed. The main window [lists snapshots](#listing-snapshots) and
+confirmed. The main window and the menu bar menu show each backup set's
+[progress](#backup-progress), and the main window can cancel a backup. The main window [lists snapshots](#listing-snapshots) and
 [restores](#restoring-files) from them, except from an archive class.
 Everything else here is planned. The design
 assumes restic 0.20.0, the engine [ADR 0002](adr/0002-restic-engine.md) chose.
@@ -151,6 +152,24 @@ produced that text on a sound repository (seen in #8). Svalbard reports that
 verification failed, with restic's errors, and runs the check once more. If it
 fails again, Svalbard says the backup may be damaged and what to do. It never
 starts a repair itself.
+
+### Backup progress
+
+restic prints a status about 10 times a second (seen with 0.20.0; unverified
+as a guarantee). `BackupReading` turns it into what Svalbard shows, since the
+numbers mean less than they seem to
+([progress.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/ui/backup/progress.go),
+[json.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/ui/backup/json.go)):
+
+- `bytes_done` is what restic has read, unchanged files included. It gives no
+  uploaded amount until the backup ends, so nothing says "uploaded".
+- Everything can be read long before the backup ends: a 48 MB backup with a
+  limited upload rate said 100% after 0.8 of 7.6 seconds (seen with 0.20.0).
+  Svalbard shows "Finishing…" instead of 100%.
+- The total grows while restic counts files, so an early percentage can fall.
+  Svalbard shows one only once the total has not changed for 3 seconds.
+- `seconds_remaining` is left out when restic cannot tell, and then no time
+  left is shown.
 
 ### Removing old snapshots
 

@@ -21,16 +21,14 @@ typealias LastBackupStore = JSONFileStore<LastBackup>
 /// and retried like any other.
 actor BackupScheduler {
     /// What a backup set's view shows.
-    struct Status: Sendable {
+    struct Status: Equatable, Sendable {
         var lastBackups: [UUID: LastBackup] = [:]
-        /// Backup sets with a waiting or running backup, and when it runs
-        /// next: `nil` or a past date when it is running or about to.
-        var pending: [UUID: Date?] = [:]
+        /// Of the backup sets with a waiting or running backup.
+        var active: [UUID: BackupActivity] = [:]
 
-        /// What a backup set's view says about its next backup.
-        enum Next: Equatable {
-            case backingUp
-            case retrying(at: Date)
+        /// When a backup set without a waiting or running backup is backed up
+        /// next.
+        enum Next: Equatable, Sendable {
             case manual
             case at(Date)
             /// `nil` when the set was never backed up.
@@ -38,10 +36,6 @@ actor BackupScheduler {
         }
 
         func next(of backupSet: BackupSet, now: Date, calendar: Calendar) -> Next {
-            if let pending = pending[backupSet.id] {
-                if let retry = pending, retry > now { return .retrying(at: retry) }
-                return .backingUp
-            }
             let lastEnded = lastBackups[backupSet.id]?.endedAt
             guard let next = (backupSet.schedule ?? .manual).nextBackup(after: lastEnded, calendar: calendar) else {
                 return .manual
@@ -138,7 +132,7 @@ actor BackupScheduler {
     /// then look neither pending nor recorded, and get a second one. Its
     /// record is written before it stops being pending.
     private func addDue() async {
-        let pending = await operations.pendingBackups()
+        let pending = await operations.backups()
         let ended = loadLastBackups()
         let entries = sets.loadAll().items.map {
             BackupSchedule.Entry(
@@ -159,7 +153,7 @@ actor BackupScheduler {
         // pending backup would look absent.
         guard started else { throw Failure.notStarted }
         try await serially {
-            guard await self.operations.pendingBackups()[id] == nil else { return }
+            guard await self.operations.backups()[id] == nil else { return }
             Self.logger.notice("Back Up Now for backup set \(id, privacy: .public)")
             try await self.add(id)
         }
@@ -176,8 +170,26 @@ actor BackupScheduler {
     }
 
     func status() async -> Status {
-        let pending = await operations.pendingBackups()
-        return Status(lastBackups: loadLastBackups(), pending: pending)
+        let active = await operations.backups()
+        return Status(lastBackups: loadLastBackups(), active: active)
+    }
+
+    /// Every backup set as the menu bar menu shows it, and whether some could
+    /// not be read. From the stores, since the menu also shows them when no
+    /// window has been opened.
+    func menu() async -> (backups: [MenuBarStatus.Backup], hasUnreadable: Bool) {
+        let status = await status()
+        let loaded = sets.loadAll()
+        let plans = plans.loadAll().items, destinations = destinations.loadAll().items
+        let backups = loaded.items.map { set in
+            MenuBarStatus.Backup(
+                plan: plans.first { $0.id == set.planID }?.name ?? "Unknown plan",
+                destination: destinations.first { $0.id == set.destinationID }?.name ?? "Unknown destination",
+                activity: status.active[set.id],
+                lastBackup: status.lastBackups[set.id],
+                next: status.next(of: set, now: now(), calendar: calendar()))
+        }
+        return (backups.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }, !loaded.unreadable.isEmpty)
     }
 
     /// Records how a backup ended. `OperationRunner` calls it before the
@@ -262,14 +274,14 @@ actor BackupScheduler {
 
     private func loadLastBackups() -> [UUID: LastBackup] {
         let loaded = lastBackups.loadAll()
+        // A set whose record cannot be read is backed up once more than
+        // needed, which loses nothing; its next end writes the file afresh.
+        // Shown and logged only when that changes, since the window asks
+        // every second.
+        guard loaded.unreadable != unreadableRecords else { return byID(loaded.items) }
         for file in loaded.unreadable {
             Self.logger.error("Could not read \(file.path, privacy: .public); its backup set counts as never backed up")
         }
-        // A set whose record cannot be read is backed up once more than
-        // needed, which loses nothing; its next end writes the file afresh.
-        // Shown only when that changes, since the window asks every few
-        // seconds.
-        guard loaded.unreadable != unreadableRecords else { return byID(loaded.items) }
         unreadableRecords = loaded.unreadable
         show("unreadable records", loaded.unreadable.isEmpty ? nil : MenuBarStatus.Problem(
             title: "Last Backup Can’t Be Read",

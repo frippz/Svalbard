@@ -1,81 +1,89 @@
 import Foundation
 
 /// What the menu bar extra shows. Display data only: it settles no domain
-/// term, and nothing fills it in until there is a backup engine.
-struct MenuBarStatus {
-    enum Activity {
-        case nothingSetUp
-        case backingUp(RunningBackup)
-    }
-
-    struct RunningBackup {
+/// term, and nothing fills in `waitingRestores` yet.
+struct MenuBarStatus: Equatable {
+    struct Backup: Equatable, Sendable {
         var plan: String
-        var bytesDone: Int64
-        /// Zero until the size is known.
-        var bytesTotal: Int64
-        var minutesLeft: Int?
-        var latestVerifiedRestore: Date?
+        var destination: String
+        /// `nil` when no backup is waiting or running.
+        var activity: BackupActivity?
+        var lastBackup: LastBackup?
+        var next: BackupScheduler.Status.Next
     }
 
-    struct Problem {
+    struct Problem: Equatable {
         var title: String
         var detail: String
         var action: String
     }
 
-    struct WaitingRestore {
+    struct WaitingRestore: Equatable {
         var name: String
         var readyAt: Date
     }
 
-    var activity = Activity.nothingSetUp
+    /// One for each backup set; `nil` until they are read.
+    var backups: [Backup]?
+    var hasUnreadableBackupSets = false
     var problems: [Problem] = []
     var waitingRestores: [WaitingRestore] = []
 
     var needsAttention: Bool { !problems.isEmpty }
+    var isBackingUp: Bool { backups?.contains { $0.activity?.isRunning == true } == true }
 
     var accessibilityLabel: String {
-        needsAttention ? "Svalbard, needs attention" : "Svalbard"
+        if needsAttention { return "Svalbard, needs attention" }
+        return isBackingUp ? "Svalbard, backing up" : "Svalbard"
     }
 
-    var activityTitle: String {
+    /// Shown above the backup sets, when there is more to say than they do.
+    var notice: String? {
+        guard let backups else { return "Reading backup sets…" }
+        if hasUnreadableBackupSets { return "Some backup sets can’t be read" }
+        return backups.isEmpty ? "No backups set up" : nil
+    }
+}
+
+extension MenuBarStatus.Backup {
+    var title: String { "“\(plan)” to \(destination)" }
+
+    /// Dates in full, not "today", since the menu is not read again at
+    /// midnight.
+    func details(calendar: Calendar = .current) -> [String] {
         switch activity {
-        case .nothingSetUp: "No backups set up"
-        case .backingUp(let backup): "Backing Up “\(backup.plan)”…"
+        case .waiting: ["Waiting for earlier work to end"]
+        case .calculatingSize: ["Calculating size…"]
+        case .backingUp(let progress):
+            ["\(progress.percentage) · \(progress.amount(locale: calendar.locale ?? .current))"]
+                + (progress.timeLeft.map { ["About \($0) left"] } ?? [])
+        case .finishing: ["Finishing…"]
+        case .cancelling: ["Cancelling…"]
+        case .retrying(let date): ["Failed, trying again at \(date.formatted(.menuBar(calendar).hour().minute()))"]
+        case nil: ["Last backup: \(lastBackup.map { $0.text(calendar: calendar) } ?? "never")", "Next backup: \(nextText(calendar))"]
         }
     }
 
-    func activityDetails(calendar: Calendar = .current) -> [String] {
-        switch activity {
-        case .nothingSetUp: []
-        case .backingUp(let backup): backup.details(calendar: calendar)
+    private func nextText(_ calendar: Calendar) -> String {
+        switch next {
+        case .manual: "when you choose Back Up Now"
+        case .at(let date): date.formatted(.menuBar(calendar, date: .abbreviated, time: .shortened))
+        case .due: "due now"
         }
     }
 }
 
-extension MenuBarStatus.RunningBackup {
-    fileprivate func details(calendar: Calendar) -> [String] {
-        var lines = [progress(calendar: calendar)]
-        if let minutesLeft {
-            lines.append("About \(minutesLeft) \(minutesLeft == 1 ? "minute" : "minutes") left")
+extension LastBackup {
+    /// When it ended, and how.
+    func text(calendar: Calendar = .current) -> String {
+        let how = switch state {
+        case .finished: "completed"
+        case .incomplete: "incomplete"
+        case .failed: "failed"
+        case .cancelled: "cancelled"
+        case .pending: "running"
         }
-        if let latestVerifiedRestore {
-            let day = latestVerifiedRestore.formatted(
-                .menuBar(calendar).day().month(.abbreviated))
-            lines.append("Latest verified restore: \(day)")
-        } else {
-            lines.append("No verified restore yet")
-        }
-        return lines
-    }
-
-    private func progress(calendar: Calendar) -> String {
-        guard bytesTotal > 0 else { return "Calculating size…" }
-        // Rounded down, so an unfinished backup never shows as 100%, and
-        // capped, since files can grow while they are backed up.
-        let percent = min(bytesDone * 100 / bytesTotal, 100)
-        let size = ByteCountFormatStyle(style: .file, locale: calendar.locale ?? .current)
-        return "\(percent)% · \(bytesDone.formatted(size)) of \(bytesTotal.formatted(size))"
+        return "\(endedAt.formatted(.menuBar(calendar, date: .abbreviated, time: .shortened))), \(how)"
     }
 }
 
@@ -92,8 +100,11 @@ extension MenuBarStatus.WaitingRestore {
 }
 
 extension FormatStyle where Self == Date.FormatStyle {
-    fileprivate static func menuBar(_ calendar: Calendar) -> Self {
+    fileprivate static func menuBar(
+        _ calendar: Calendar, date: Date.FormatStyle.DateStyle? = nil, time: Date.FormatStyle.TimeStyle? = nil
+    ) -> Self {
         Date.FormatStyle(
+            date: date, time: time,
             locale: calendar.locale ?? .current, calendar: calendar,
             timeZone: calendar.timeZone)
     }
@@ -101,12 +112,16 @@ extension FormatStyle where Self == Date.FormatStyle {
 
 #if DEBUG
 extension MenuBarStatus {
-    /// Fills every section, to look at and test the menu without an engine.
+    /// Fills every section, to look at and test the menu without backing up.
     static var sample: MenuBarStatus {
         MenuBarStatus(
-            activity: .backingUp(.init(
-                plan: "Photos", bytesDone: 1_216_000_000, bytesTotal: 1_900_000_000,
-                minutesLeft: 4, latestVerifiedRestore: .now.addingTimeInterval(-3 * 86_400))),
+            backups: [
+                .init(plan: "Photos", destination: "Amazon S3", activity: .backingUp(.init(
+                    bytesDone: 1_216_000_000, bytesTotal: 1_900_000_000, secondsLeft: 230)), next: .manual),
+                .init(plan: "Documents", destination: "External Disk", lastBackup: LastBackup(
+                    id: UUID(), endedAt: .now.addingTimeInterval(-3_600), state: .finished),
+                    next: .at(.now.addingTimeInterval(3 * 3_600))),
+            ],
             problems: [.init(
                 title: "NAS Isn't Mounted", detail: "“Documents” skipped its 08:00 backup.",
                 action: "Reconnect NAS")],

@@ -109,9 +109,6 @@ struct NextBackupTests {
     }
 
     @Test func saysWhatComesNext() {
-        #expect(next(.init(pending: [set.id: nil])) == .backingUp)
-        #expect(next(.init(pending: [set.id: now - 60])) == .backingUp)
-        #expect(next(.init(pending: [set.id: now + 60])) == .retrying(at: now + 60))
         #expect(next(.init(), schedule: nil) == .manual)
         #expect(next(.init()) == .due(since: nil))
         #expect(next(ended(now - hour / 2)) == .at(now + hour / 2))
@@ -370,11 +367,11 @@ struct BackupSchedulerTests {
             await setup.scheduler.evaluate()
             try await setup.scheduler.backUpNow(set.id)
             #expect(await setup.runner.all().count == 1)
-            #expect(await setup.scheduler.status().pending.keys.sorted() == [set.id])
+            #expect(await setup.scheduler.status().active == [set.id: .calculatingSize])
             FileManager.default.createFile(atPath: setup.folder.appending(path: "go").path, contents: nil)
             await setup.settle()
             #expect(setup.read("runs") == "run\n")
-            #expect(await setup.scheduler.status().pending.isEmpty)
+            #expect(await setup.scheduler.status().active.isEmpty)
         }
     }
 
@@ -388,6 +385,55 @@ struct BackupSchedulerTests {
             await setup.settle()
             #expect(setup.read("runs") == "run\n")
             #expect(await setup.scheduler.status().lastBackups[set.id]?.state == .finished)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theMenuShowsEachBackupSetWithItsOwnProgress() async throws {
+        try await withSetup { setup in
+            // The size depends on the repository.
+            try setup.script(#"""
+                case "$RESTIC_REPOSITORY" in /a) done=25 ;; *) done=50 ;; esac
+                echo "{\"message_type\":\"status\",\"total_bytes\":100,\"bytes_done\":$done}"
+                while [ ! -e go ]; do sleep 0.05; done
+                """#)
+            #expect(await setup.scheduler.menu().backups.isEmpty)
+            let sets = try [setup.backupSet(.manual, repository: "/a"), setup.backupSet(.manual, repository: "/b")]
+            try setup.backupSet(.manual, repository: "/idle")
+            await setup.start()
+            for set in sets { try await setup.scheduler.backUpNow(set.id) }
+            func activities() async -> [BackupActivity?] { await setup.scheduler.menu().backups.map(\.activity) }
+            // Until both messages have been read.
+            while await activities().count(where: { if case .backingUp = $0 { true } else { false } }) < 2 {
+                try await Task.sleep(for: .milliseconds(20))
+                setup.clock.advance(1)
+            }
+            let shown = await activities()
+            #expect(shown.count == 3)
+            for done in [25, 50] as [UInt64] {
+                #expect(shown.contains(.backingUp(.init(bytesDone: done, bytesTotal: 100))))
+            }
+            #expect(shown.contains(nil))
+            #expect(await setup.scheduler.menu().backups.first?.title == "“Documents” to Disk")
+
+            FileManager.default.createFile(atPath: setup.folder.appending(path: "go").path, contents: nil)
+            await setup.settle()
+            #expect(await activities() == [nil, nil, nil])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledBackupIsRecordedAndTheNextFollowsTheSchedule() async throws {
+        try await withSetup { setup in
+            try setup.script("echo run >>runs; touch started; while :; do sleep 0.05; done")
+            let set = try setup.backupSet(.every(hours: 1))
+            await setup.start()
+            try await setup.waitFor("started")
+            await setup.runner.cancelBackup(of: set.id)
+            await setup.settle()
+            #expect(setup.last == [LastBackup(id: set.id, endedAt: setup.clock.now, state: .cancelled)])
+            #expect(setup.read("runs") == "run\n")
+            #expect(await setup.scheduler.menu().backups.first?.next == .at(setup.clock.now + hour))
         }
     }
 

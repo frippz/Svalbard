@@ -372,7 +372,7 @@ struct RestoreOperationTests {
             await runner.start()
             try await setup.add(to: runner)
             await runner.idle()
-            #expect(await runner.pendingBackups().isEmpty)
+            #expect(await runner.backups().isEmpty)
         }
     }
 

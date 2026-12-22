@@ -15,6 +15,7 @@ actor OperationRunner {
     private let now: @Sendable () -> Date
     private let onProblems: @Sendable ([MenuBarStatus.Problem]) -> Void
     private let onEnded: @Sendable (ResticOperation) -> Void
+    private let onChange: @Sendable () -> Void
     private let keepAwake: KeepAwake
 
     private var operations: [ResticOperation.ID: ResticOperation] = [:]
@@ -24,8 +25,8 @@ actor OperationRunner {
     private var quitting = false
     private var starting = false
     private var launched = false
-    /// The running restores' latest progress. Written outside the actor, as
-    /// restic prints it.
+    /// The running backups' and restores' latest progress. Written outside
+    /// the actor, as restic prints it.
     private let progress = Progress()
 
     init(
@@ -35,6 +36,7 @@ actor OperationRunner {
         now: @escaping @Sendable () -> Date = Date.init,
         onProblems: @escaping @Sendable ([MenuBarStatus.Problem]) -> Void = { _ in },
         onEnded: @escaping @Sendable (ResticOperation) -> Void = { _ in },
+        onChange: @escaping @Sendable () -> Void = {},
         keepAwake: KeepAwake = .system
     ) {
         self.store = store
@@ -43,6 +45,7 @@ actor OperationRunner {
         self.now = now
         self.onProblems = onProblems
         self.onEnded = onEnded
+        self.onChange = onChange
         self.keepAwake = keepAwake
     }
 
@@ -113,6 +116,11 @@ actor OperationRunner {
         }
     }
 
+    /// Cancels the backup set's waiting or running backup.
+    func cancelBackup(of set: BackupSet.ID) {
+        for operation in pendingBackups where operation.backupSet == set { cancel(operation.id) }
+    }
+
     /// Takes an ended restore off the list. Restored files stay.
     func removeRestore(_ id: ResticOperation.ID) throws {
         guard let operation = operations[id], operation.restore != nil, operation.state != .pending else { return }
@@ -128,13 +136,14 @@ actor OperationRunner {
             guard operation.restore != nil else { return nil }
             return RestoreProgress(
                 operation: operation, isRunning: runs[operation.id] != nil,
-                status: progress.all.withLock { $0[operation.id] })
+                status: progress.restores.withLock { $0[operation.id] })
         }
     }
 
     /// Starts each repository's earliest saved operation when it is due and
     /// no run of that repository is going, and sets a timer for the next one.
-    /// Also called on wake.
+    /// Also called on wake, and after every operation that is added or ends,
+    /// so `onChange` is called here.
     func startDue() {
         guard launched, !quitting else { return }
         let date = now()
@@ -148,6 +157,7 @@ actor OperationRunner {
             }
         }
         setTimer()
+        onChange()
     }
 
     /// Pending operations without a run, in the order they were saved.
@@ -176,14 +186,27 @@ actor OperationRunner {
         operations.values.sorted { $0.savedAt < $1.savedAt }
     }
 
-    /// The backup sets with a backup waiting or running, and when it runs
-    /// next.
-    func pendingBackups() -> [BackupSet.ID: Date?] {
-        var pending: [BackupSet.ID: Date?] = [:]
-        for operation in operations.values where operation.state == .pending {
-            if let set = operation.backupSet { pending[set] = operation.nextRun }
+    private var pendingBackups: [ResticOperation] {
+        operations.values.filter { $0.state == .pending && $0.command.isBackup }
+    }
+
+    /// What each backup set's waiting or running backup is doing.
+    func backups() -> [BackupSet.ID: BackupActivity] {
+        var backups: [BackupSet.ID: BackupActivity] = [:]
+        for operation in pendingBackups {
+            if let set = operation.backupSet { backups[set] = activity(of: operation) }
         }
-        return pending
+        return backups
+    }
+
+    private func activity(of operation: ResticOperation) -> BackupActivity {
+        if operation.cancelRequested { return .cancelling }
+        // Before `nextRun`, which a retry keeps while it runs.
+        if runs[operation.id] != nil {
+            return progress.backups.withLock { $0[operation.id] ?? BackupReading() }.activity(at: now())
+        }
+        if let retry = operation.nextRun, retry > now() { return .retrying(at: retry) }
+        return .waiting
     }
 
     private func run(_ id: ResticOperation.ID) async {
@@ -204,9 +227,14 @@ actor OperationRunner {
             if let restore = operation.restore, await !restore.prepareFolder() {
                 result = ResticResult(outcome: .restoreFolderMissing)
             } else {
-                result = await restic.run(operation.command, in: repository, onMessage: { [progress] message in
-                    guard case .restoreStatus(let status) = message else { return }
-                    progress.all.withLock { $0[id] = status }
+                result = await restic.run(operation.command, in: repository, onMessage: { [progress, now] message in
+                    switch message {
+                    case .status(let status):
+                        progress.backups.withLock { $0[id, default: BackupReading()].add(status, at: now()) }
+                    case .restoreStatus(let status):
+                        progress.restores.withLock { $0[id] = status }
+                    default: break
+                    }
                 }, onStart: { process in
                     await self.started(id, process)
                 })
@@ -236,7 +264,8 @@ actor OperationRunner {
 
     private func ended(_ id: ResticOperation.ID, _ result: ResticResult) {
         runs[id] = nil
-        progress.all.withLock { $0[id] = nil }
+        progress.backups.withLock { $0[id] = nil }
+        progress.restores.withLock { $0[id] = nil }
         guard var operation = operations[id] else { return }
         operation.currentRun = nil
         defer {
@@ -364,7 +393,8 @@ actor OperationRunner {
     }
 
     private final class Progress: Sendable {
-        let all = Mutex<[ResticOperation.ID: RestoreStatus]>([:])
+        let backups = Mutex<[ResticOperation.ID: BackupReading]>([:])
+        let restores = Mutex<[ResticOperation.ID: RestoreStatus]>([:])
     }
 
     private static let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "operations")
