@@ -118,8 +118,13 @@ private struct SnapshotBrowserContent: View {
     private func table(_ items: [SnapshotItem]) -> some View {
         Table(items, selection: $browser.selection) {
             TableColumn("Name") { item in
-                Label(item.name, systemImage: item.isFolder ? "folder.fill" : "doc")
-                    .accessibilityLabel("\(item.name), \(item.isFolder ? "folder" : "file")")
+                Label {
+                    Text(item.name)
+                } icon: {
+                    // One width, so the names line up.
+                    Image(systemName: item.isFolder ? "folder.fill" : "doc").frame(width: 18)
+                }
+                .accessibilityLabel("\(item.name), \(item.isFolder ? "folder" : "file")")
             }
             TableColumn("Size") { item in
                 Text(item.size.map { Int64(clamping: $0).formatted(.byteCount(style: .file)) } ?? "--")

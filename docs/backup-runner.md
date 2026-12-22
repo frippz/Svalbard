@@ -22,7 +22,9 @@ when the user chooses Back Up Now, as [Scheduling](#scheduling) says, except
 watching for a destination to become reachable and notifying the user. It
 records when each backup ended, and keeps the Mac from idle sleep while a
 backup runs. A backup that exits 0 has only ended: its snapshot is not yet
-confirmed. Everything else here is planned. The design
+confirmed. The main window [lists snapshots](#listing-snapshots) and
+[restores](#restoring-files) from them, except from an archive class.
+Everything else here is planned. The design
 assumes restic 0.20.0, the engine [ADR 0002](adr/0002-restic-engine.md) chose.
 The runner lives in the app itself, which `launchd` starts, as
 [ADR 0005](adr/0005-launch-agent.md) decides.
@@ -192,6 +194,38 @@ Closing the windows does not touch a backup. When the app quits fully, it stops
 a running restic first
 ([crash, quit and cancel](research/0005-background-execution/README.md#crash-quit-and-cancel)).
 [ADR 0005](adr/0005-launch-agent.md) says what quits it.
+
+## Listing snapshots
+
+Browsing runs `restic snapshots --json`, then `restic ls --json` for one folder
+at a time. These are not operations: they only read, nothing needs to finish
+them later, and the user waits for them. They pass `--no-lock`, so they write
+nothing to the repository and can run beside an operation on it. Leaving the
+folder cancels its listing. The repository ID is not checked first yet.
+
+## Restoring files
+
+A restore is an operation, so it survives quit and crash, and the backup set's
+backups wait until it ends. It holds the snapshot, the folder in it, the
+selected items and the target.
+
+- **The target is a new folder** that Svalbard makes inside the one the user
+  chose, named after the plan and the snapshot's time. It never restores over
+  existing files, and refuses a place inside a repository on this Mac.
+- **The command** is `restic restore <snapshot>:<folder> --verify`, with one
+  `--include` for each item. An include is a
+  [pattern](https://pkg.go.dev/path/filepath#Match), so special characters in
+  names are escaped.
+- **`--verify` is always passed,** so restic reads every restored file again
+  and compares it with the snapshot
+  ([restore](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/050_restore.rst?plain=1#L85-L90)).
+- **Exit 0 is not enough.** An include that matches nothing also exits 0, so
+  Svalbard checks that each selected item is in the target.
+- **A next run** restores into the same folder. If that folder is gone, the
+  operation fails at once instead of making it again.
+- **File names** reach restic with their bytes unchanged. Foundation's
+  `Process` decomposes accented letters in arguments, and restic compares
+  bytes, so it would not find the files.
 
 ## Restoring from Glacier
 

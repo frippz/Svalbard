@@ -215,11 +215,11 @@ private struct BackupSetSection: View {
             }
             LabeledContent("Last Backup", value: lastBackup)
             LabeledContent("Next Backup", value: nextBackup)
+            // A row of its own: a form makes the whole row the link.
+            NavigationLink("Browse Snapshots", value: SnapshotBrowserLink(backupSet: backupSet.id))
+                .disabled(library.destination(backupSet.destinationID) == nil)
+                .accessibilityIdentifier("browseSnapshots")
             HStack {
-                NavigationLink("Browse Snapshots", value: SnapshotBrowserLink(backupSet: backupSet.id))
-                    .buttonStyle(.bordered)
-                    .disabled(library.destination(backupSet.destinationID) == nil)
-                    .accessibilityIdentifier("browseSnapshots")
                 Spacer()
                 Button("Back Up Now") { Task { await library.backUpNow(backupSet) } }
                     .disabled(library.isBackingUp(backupSet))
