@@ -13,8 +13,10 @@ let stubSnapshot = String(repeating: "a", count: 64)
 
 /// Shell that answers the checks around a backup as restic does, and names the
 /// snapshot however the rest of the script exits. A test can change what is
-/// there by writing the files `config` and `snapshots`.
+/// there by writing the files `config` and `snapshots`. Without the INT trap,
+/// sh ignores a cancel while it waits for a command, until it is killed.
 let confirming = #"""
+    trap 'exit 130' INT
     case "$1" in
     cat) if [ -e config ]; then . ./config; else printf '{\n  "version": 2,\n  "id": "abc"\n}\n'; fi; exit ;;
     snapshots) if [ -e snapshots ]; then . ./snapshots; else echo '[{"time":"2027-01-15T12:00:00Z","paths":["/x"],"id":"\#(stubSnapshot)"}]'; fi; exit ;;
