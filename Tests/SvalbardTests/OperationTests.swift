@@ -6,6 +6,22 @@ import Testing
 private let start = Date(timeIntervalSince1970: 1_800_000_000)
 private let minute: TimeInterval = 60
 
+/// What a backup needs to be confirmed by a stub restic whose script starts
+/// with `confirming`.
+let stubConfirmation = BackupConfirmation(repositoryID: "abc", resticOptions: [])
+let stubSnapshot = String(repeating: "a", count: 64)
+
+/// Shell that answers the checks around a backup as restic does, and names the
+/// snapshot however the rest of the script exits. A test can change what is
+/// there by writing the files `config` and `snapshots`.
+let confirming = #"""
+    case "$1" in
+    cat) if [ -e config ]; then . ./config; else printf '{\n  "version": 2,\n  "id": "abc"\n}\n'; fi; exit ;;
+    snapshots) if [ -e snapshots ]; then . ./snapshots; else echo '[{"time":"2027-01-15T12:00:00Z","paths":["/x"],"id":"\#(stubSnapshot)"}]'; fi; exit ;;
+    esac
+    trap 'echo "{\"message_type\":\"summary\",\"snapshot_id\":\"\#(stubSnapshot)\"}"' EXIT
+    """#
+
 struct OperationRetryTests {
     private func next(_ outcome: ResticOutcome, failedRuns: Int = 0, cancelled: Bool = false) -> ResticOperation.Next {
         ResticOperation.next(after: outcome, failedRuns: failedRuns, cancelRequested: cancelled, now: start)
@@ -16,10 +32,12 @@ struct OperationRetryTests {
         #expect(next(.someFilesUnreadable) == .end(.incomplete))
         #expect(next(.noRepository) == .end(.failed))
         #expect(next(.wrongPassword) == .end(.failed))
+        #expect(next(.otherRepository) == .end(.failed))
+        #expect(next(.nothingToConfirm) == .end(.failed))
     }
 
     @Test(arguments: [
-        ResticOutcome.locked, .someSnapshotsNotRemoved, .failed(.exit(1)), .failed(.signal(SIGKILL)),
+        ResticOutcome.locked, .someSnapshotsNotRemoved, .notConfirmed, .failed(.exit(1)), .failed(.signal(SIGKILL)),
         .failed(.notStarted(reason: "")),
         // restic exited 130, or the run was cancelled, but not by the user.
         .failed(.exit(130)), .cancelled,
@@ -151,7 +169,12 @@ struct OperationRunnerTests {
         let ended = Ended()
 
         func script(_ text: String) throws {
-            try Data("#!/bin/sh\ncd '\(folder.path)'\n\(text)\n".utf8).write(to: stub)
+            try Data("#!/bin/sh\ncd '\(folder.path)'\n\(confirming)\n\(text)\n".utf8).write(to: stub)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        }
+
+        func stubLogsEveryCall() throws {
+            try Data("#!/bin/sh\necho call >>'\(folder.path)/calls'\n".utf8).write(to: stub)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
         }
 
@@ -193,7 +216,7 @@ struct OperationRunnerTests {
             try setup.script("cat operations/*.json >seen")
             let runner = setup.runner()
             await runner.start()
-            let id = try await runner.add(backup, to: "/r")
+            let id = try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
             await runner.idle()
             let seen = setup.read("seen")
             #expect(seen.contains(id.uuidString))
@@ -210,7 +233,7 @@ struct OperationRunnerTests {
             try setup.script("touch started; while :; do sleep 0.1; done")
             let first = setup.runner()
             await first.start()
-            let id = try await first.add(backup, to: "/r")
+            let id = try await first.add(backup, to: "/r", confirmation: stubConfirmation)
             try await setup.waitFor("started")
             // The process is saved as soon as it has started.
             while setup.store.loadAll().items.first?.currentRun == nil {
@@ -238,7 +261,7 @@ struct OperationRunnerTests {
             try setup.script("echo run >>runs; echo 'it broke' >&2; exit 1")
             let first = setup.runner()
             await first.start()
-            try await first.add(backup, to: "/r")
+            try await first.add(backup, to: "/r", confirmation: stubConfirmation)
             await first.idle()
             #expect(setup.read("runs") == "run\n")
             #expect(await first.all().first?.nextRun == start + 5 * minute)
@@ -273,6 +296,117 @@ struct OperationRunnerTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aBackupToAnotherRepositoryNeverStarts() async throws {
+        try await withSetup { setup in
+            try Data(#"echo '{"id":"other"}'"#.utf8).write(to: setup.folder.appending(path: "config"))
+            try setup.script("echo run >>runs")
+            let runner = setup.runner()
+            await runner.start()
+            try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
+            await runner.idle()
+            #expect(setup.read("runs").isEmpty)
+            #expect(setup.ended.list.map(\.state) == [.failed])
+            #expect(setup.problems.list.first?.detail == """
+                Changes since the last complete backup are not backed up.
+                The destination holds another repository than this backup's.
+                Nothing was written to it. Connect the destination that holds this backup, then back up again.
+                """)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aBackupSavedWithoutAConfirmationFailsWithoutResticStarting() async throws {
+        try await withSetup { setup in
+            try setup.stubLogsEveryCall()
+            let runner = setup.runner()
+            await runner.start()
+            try await runner.add(backup, to: "/r")
+            await runner.idle()
+            #expect(setup.read("calls").isEmpty)
+            #expect(setup.ended.list.map(\.state) == [.failed])
+            #expect(setup.problems.list.first?.detail.contains("An earlier version of Svalbard saved this backup") == true)
+        }
+    }
+
+    /// What the checks after the backup find, for exit 0 and exit 3 alike.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        ("snapshots", "echo '[]'", "the new snapshot is not in the repository."),
+        ("snapshots", "echo 'Load failed' >&2; echo 'no such file' >&2; exit 1", "no such file"),
+        ("config", #"[ -e backed-up ] && exit 10; echo '{"id":"abc"}'"#, "the repository is no longer there."),
+        ("config", #"[ -e backed-up ] && echo '{"id":"other"}' || echo '{"id":"abc"}'"#, "another repository is there now."),
+    ], [0, 3])
+    func aBackupThatIsNotConfirmedIsRetriedThenFails(answer: (file: String, script: String, reason: String), exit: Int) async throws {
+        try await withSetup { setup in
+            try setup.script("exit 12")
+            let set = UUID()
+            let runner = setup.runner()
+            await runner.start()
+            try await runner.add(backup, to: "/r", backupSet: set, confirmation: stubConfirmation)
+            await runner.idle()
+            let earlier = await runner.all().map(\.id)
+            #expect(earlier.count == 1)
+
+            try Data(answer.script.utf8).write(to: setup.folder.appending(path: answer.file))
+            try setup.script("touch backed-up; echo run >>runs; exit \(exit)")
+            setup.clock.advance(1)
+            let id = try await runner.add(backup, to: "/r", backupSet: set, confirmation: stubConfirmation)
+            await runner.idle()
+            for wait in [5, 15, 60] as [TimeInterval] {
+                #expect(await runner.all().last?.nextRun == setup.clock.now + wait * minute)
+                setup.clock.advance(wait * minute)
+                // As when the destination is back at first.
+                try FileManager.default.removeItem(at: setup.folder.appending(path: "backed-up"))
+                await runner.startDue()
+                await runner.idle()
+            }
+            #expect(setup.read("runs") == String(repeating: "run\n", count: 4))
+            // The earlier backup's warning is still there.
+            #expect(await runner.all().map(\.id) == earlier + [id])
+            #expect(setup.ended.list.map(\.state) == [.failed, .failed])
+            #expect(setup.problems.list.last?.title == "Backup Failed")
+            #expect(setup.problems.list.last?.detail.contains("\nNot confirmed at the destination: \(answer.reason)\n") == true)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aBackupWhoseSummaryNamesNoSnapshotIsNotConfirmed() async throws {
+        try await withSetup { setup in
+            try setup.script("trap - EXIT")
+            let runner = setup.runner()
+            await runner.start()
+            try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
+            await runner.idle()
+            #expect(await runner.all().first?.lastError?.outcome == .notConfirmed)
+            #expect(await runner.all().first?.nextRun == start + 5 * minute)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aCancelOrQuitDuringACheckIsNoFailure(quits: Bool) async throws {
+        try await withSetup { setup in
+            try Data("touch checking; while :; do sleep 0.05; done".utf8).write(to: setup.folder.appending(path: "snapshots"))
+            try setup.script("exit 0")
+            let runner = setup.runner()
+            await runner.start()
+            let id = try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
+            try await setup.waitFor("checking")
+            if quits {
+                await runner.stop()
+                let saved = try #require(setup.store.loadAll().items.first)
+                #expect(saved.state == .pending)
+                #expect(saved.failedRuns == 0)
+                #expect(saved.confirmation == stubConfirmation)
+                #expect(setup.ended.list.isEmpty)
+            } else {
+                await runner.cancel(id)
+                await runner.idle()
+                #expect(setup.ended.list.map(\.state) == [.cancelled])
+            }
+            #expect(setup.problems.list.isEmpty)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func anIncompleteBackupIsShownAndNotRetried() async throws {
         try await withSetup { setup in
             try setup.script(#"""
@@ -283,7 +417,7 @@ struct OperationRunnerTests {
                 """#)
             let runner = setup.runner()
             await runner.start()
-            try await runner.add(backup, to: "/r")
+            try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
             await runner.idle()
             setup.clock.advance(120 * minute)
             await runner.startDue()
@@ -302,7 +436,7 @@ struct OperationRunnerTests {
             await runner.start()
             func add(_ name: String, _ backupSet: UUID?, exits code: Int) async throws -> ResticOperation.ID {
                 try setup.script("exit \(code)")
-                let id = try await runner.add(ResticCommand(name: name), to: "/r", backupSet: backupSet)
+                let id = try await runner.add(ResticCommand(name: name), to: "/r", backupSet: backupSet, confirmation: stubConfirmation)
                 await runner.idle()
                 return id
             }
@@ -329,7 +463,7 @@ struct OperationRunnerTests {
             try setup.script("echo run >>runs; touch started; while :; do sleep 0.1; done")
             let runner = setup.runner()
             await runner.start()
-            let id = try await runner.add(backup, to: "/r")
+            let id = try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
             try await setup.waitFor("started")
             await runner.cancel(id)
             await runner.idle()
@@ -358,7 +492,7 @@ struct OperationRunnerTests {
             let set = UUID()
             let runner = setup.runner()
             await runner.start()
-            try await runner.add(backup, to: "/r", backupSet: set)
+            try await runner.add(backup, to: "/r", backupSet: set, confirmation: stubConfirmation)
             #expect(await runner.backups()[set] == .calculatingSize)
             try await setup.waitFor("started")
             // The clock moves until the message has been read and 3 seconds
@@ -398,13 +532,13 @@ struct OperationRunnerTests {
             let runner = setup.runner()
             await runner.start()
             FileManager.default.createFile(atPath: setup.folder.appending(path: "fail").path, contents: nil)
-            try await runner.add(backup, to: "/other", backupSet: retrying)
+            try await runner.add(backup, to: "/other", backupSet: retrying, confirmation: stubConfirmation)
             await runner.idle()
             try FileManager.default.removeItem(at: setup.folder.appending(path: "fail"))
-            try await runner.add(backup, to: "/r", backupSet: running)
+            try await runner.add(backup, to: "/r", backupSet: running, confirmation: stubConfirmation)
             try await setup.waitFor("started")
             setup.clock.advance(1)
-            try await runner.add(backup, to: "/r", backupSet: waiting)
+            try await runner.add(backup, to: "/r", backupSet: waiting, confirmation: stubConfirmation)
             #expect(await runner.backups() == [
                 running: .calculatingSize, waiting: .waiting, retrying: .retrying(at: start + 5 * minute),
             ])
@@ -433,7 +567,7 @@ struct OperationRunnerTests {
             try setup.script("echo start >>log; sleep 0.3; echo end >>log")
             let runner = setup.runner()
             await runner.start()
-            try await runner.add(backup, to: "/r")
+            try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
             try await runner.add(ResticCommand(name: "check"), to: "/r")
             await runner.idle()
             #expect(setup.read("log") == "start\nend\nstart\nend\n")
@@ -449,7 +583,7 @@ struct OperationRunnerTests {
             // Each saved a second after the one before, since the order of
             // operations saved at the same time is not defined.
             for (command, repository) in [(backup, "/r"), (ResticCommand(name: "check"), "/r"), (ResticCommand(name: "check"), "/other")] {
-                try await runner.add(command, to: repository)
+                try await runner.add(command, to: repository, confirmation: stubConfirmation)
                 setup.clock.advance(1)
             }
             await runner.idle()
@@ -465,7 +599,7 @@ struct OperationRunnerTests {
             try setup.script("echo run >>runs; touch started; while :; do sleep 0.1; done")
             let runner = setup.runner()
             await runner.start()
-            try await runner.add(backup, to: "/r")
+            try await runner.add(backup, to: "/r", confirmation: stubConfirmation)
             try await setup.waitFor("started")
             while setup.store.loadAll().items.first?.currentRun == nil {
                 try await Task.sleep(for: .milliseconds(20))

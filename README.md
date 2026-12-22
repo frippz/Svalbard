@@ -9,8 +9,8 @@ Vault.
 own encrypted [restic](docs/adr/0002-restic-engine.md) repository and one
 encryption password kept in the Keychain. Settings can store an Amazon S3
 access key in the Keychain and make Svalbard start at login. Backups run on
-each backup set's schedule or on demand, but Svalbard does not yet confirm
-that a finished backup's snapshot is in the repository. A backup set's
+each backup set's schedule or on demand, and count as done only once Svalbard
+has found the new snapshot in the backup set's repository. A backup set's
 snapshots can be browsed, and files and folders restored from them into a new
 folder. Technical feasibility
 research is tracked in the [feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);

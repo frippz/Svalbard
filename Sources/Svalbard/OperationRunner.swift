@@ -86,8 +86,8 @@ actor OperationRunner {
     /// Saves the operation, and starts it when its repository is free. Throws
     /// when it cannot be saved, and then it never starts.
     @discardableResult
-    func add(_ command: ResticCommand, to repository: String, backupSet: BackupSet.ID? = nil, restore: Restore? = nil) throws -> ResticOperation.ID {
-        let operation = ResticOperation(command: command, repository: repository, savedAt: now(), backupSet: backupSet, restore: restore)
+    func add(_ command: ResticCommand, to repository: String, backupSet: BackupSet.ID? = nil, restore: Restore? = nil, confirmation: BackupConfirmation? = nil) throws -> ResticOperation.ID {
+        let operation = ResticOperation(command: command, repository: repository, savedAt: now(), backupSet: backupSet, restore: restore, confirmation: confirmation)
         try store.save(operation)
         operations[operation.id] = operation
         Self.logger.notice("Operation \(operation.id, privacy: .public) saved: restic \(command.name, privacy: .public)")
@@ -226,18 +226,10 @@ actor OperationRunner {
             // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L381-L385
             if let restore = operation.restore, await !restore.prepareFolder() {
                 result = ResticResult(outcome: .restoreFolderMissing)
+            } else if operation.command.isBackup {
+                result = await backUp(operation, in: repository)
             } else {
-                result = await restic.run(operation.command, in: repository, onMessage: { [progress, now] message in
-                    switch message {
-                    case .status(let status):
-                        progress.backups.withLock { $0[id, default: BackupReading()].add(status, at: now()) }
-                    case .restoreStatus(let status):
-                        progress.restores.withLock { $0[id] = status }
-                    default: break
-                    }
-                }, onStart: { process in
-                    await self.started(id, process)
-                })
+                result = await runRestic(operation.command, for: id, in: repository)
             }
         } catch {
             // The error itself could carry a secret, as Keychain errors can.
@@ -253,6 +245,32 @@ actor OperationRunner {
             if result.outcome == .finished, !result.missing.isEmpty { result.outcome = .notRestored }
         }
         ended(id, result)
+    }
+
+    /// The backup between its checks: docs/backup-runner.md#a-backup-run.
+    private func backUp(_ operation: ResticOperation, in repository: ResticRepository) async -> ResticResult {
+        guard let confirmation = operation.confirmation else { return ResticResult(outcome: .nothingToConfirm) }
+        let check: BackupConfirmation.Restic = { command, onMessage in
+            await self.restic.run(command, in: repository, onMessage: onMessage) { await self.started(operation.id, $0) }
+        }
+        let before = await confirmation.checkRepository(check)
+        guard before.outcome == .finished else { return before }
+        let result = await runRestic(operation.command, for: operation.id, in: repository)
+        return await confirmation.confirm(result, check)
+    }
+
+    private func runRestic(_ command: ResticCommand, for id: ResticOperation.ID, in repository: ResticRepository) async -> ResticResult {
+        await restic.run(command, in: repository, onMessage: { [progress, now] message in
+            switch message {
+            case .status(let status):
+                progress.backups.withLock { $0[id, default: BackupReading()].add(status, at: now()) }
+            case .restoreStatus(let status):
+                progress.restores.withLock { $0[id] = status }
+            default: break
+            }
+        }, onStart: { process in
+            await self.started(id, process)
+        })
     }
 
     private func started(_ id: ResticOperation.ID, _ process: ResticProcess) {
@@ -319,8 +337,7 @@ actor OperationRunner {
     }
 
     /// What a backup set's earlier backups left out is in the backup that
-    /// finished. That trusts restic's exit 0, since no snapshot is confirmed
-    /// yet: docs/backup-runner.md#a-backup-run.
+    /// finished, which `BackupConfirmation` confirmed.
     private func clearProblems(before finished: ResticOperation) {
         guard finished.command.isBackup, let set = finished.backupSet else { return }
         for earlier in operations.values where earlier.command.isBackup && earlier.backupSet == set && earlier.state.isProblem {

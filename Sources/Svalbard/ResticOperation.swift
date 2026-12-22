@@ -47,14 +47,18 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
     var backupSet: UUID?
     /// What a restore restores. `nil` for other operations.
     var restore: Restore?
+    /// How a backup is confirmed. `nil` for other operations, and in a file
+    /// saved before backups were confirmed.
+    var confirmation: BackupConfirmation?
 
-    init(command: ResticCommand, repository: String, savedAt: Date, backupSet: UUID? = nil, restore: Restore? = nil) {
+    init(command: ResticCommand, repository: String, savedAt: Date, backupSet: UUID? = nil, restore: Restore? = nil, confirmation: BackupConfirmation? = nil) {
         id = UUID()
         self.command = command
         self.repository = repository
         self.savedAt = savedAt
         self.backupSet = backupSet
         self.restore = restore
+        self.confirmation = confirmation
     }
 }
 
@@ -67,7 +71,7 @@ extension ResticOperation {
     }
 
     /// What follows a run: docs/backup-runner.md#a-backup-run. A stale lock is
-    /// retried like any failure until it can be cleared (#52). After the last
+    /// retried like any failure until it can be cleared (#86). After the last
     /// retry a backup waits for its next scheduled time: `BackupScheduler`.
     ///
     /// - Parameter failedRuns: those before this one.
@@ -76,9 +80,9 @@ extension ResticOperation {
         switch outcome {
         case .finished: return .end(.finished)
         case .someFilesUnreadable: return .end(.incomplete)
-        // Only the user can fix these.
-        case .noRepository, .wrongPassword, .restoreFolderMissing, .notRestored: return .end(.failed)
-        case .someSnapshotsNotRemoved, .locked, .cancelled, .failed:
+        // Another run cannot fix these.
+        case .noRepository, .wrongPassword, .restoreFolderMissing, .notRestored, .otherRepository, .nothingToConfirm: return .end(.failed)
+        case .someSnapshotsNotRemoved, .locked, .cancelled, .notConfirmed, .failed:
             guard failedRuns < retryDelays.count else { return .end(.failed) }
             return .retry(at: now.addingTimeInterval(retryDelays[failedRuns]))
         }
@@ -105,6 +109,8 @@ extension ResticOperation {
         case .someFilesUnreadable: "Check that they exist and that Svalbard has Full Disk Access."
         case .noRepository: "Check that the destination is connected and holds this backup."
         case .wrongPassword: "Check the encryption password."
+        case .otherRepository: "Nothing was written to it. Connect the destination that holds this backup, then back up again."
+        case .nothingToConfirm: "Back up again."
         case .restoreFolderMissing: "Restore the files again to another folder."
         case .notRestored: "Browse the snapshot and restore them again."
         case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings and the encryption password."
@@ -131,7 +137,12 @@ extension ResticOperation.Failure {
             lines.count <= 3 ? lines : lines.prefix(2) + ["and \(lines.count - 2) more \(more)"]
         }
         var text = errorText.split(separator: "\n").map(String.init)
-        if outcome == .restoreFolderMissing { text = ["The folder to restore into no longer exists."] }
+        switch outcome {
+        case .restoreFolderMissing: text = ["The folder to restore into no longer exists."]
+        case .otherRepository: text = ["The destination holds another repository than this backup's."]
+        case .nothingToConfirm: text = ["An earlier version of Svalbard saved this backup, so it can't be confirmed."]
+        default: break
+        }
         let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)
         // Otherwise nothing would say what failed.
         if text.isEmpty, case .failed(let failure) = outcome {

@@ -210,7 +210,7 @@ private struct Setup {
     }
 
     func script(_ text: String) throws {
-        try Data("#!/bin/sh\ncd '\(folder.path)'\n\(text)\n".utf8).write(to: stub)
+        try Data("#!/bin/sh\ncd '\(folder.path)'\n\(confirming)\n\(text)\n".utf8).write(to: stub)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
     }
 
@@ -546,7 +546,7 @@ private actor NoKey: S3AccessKeyStore {
 /// The bundled restic, on a repository in the test's own folder.
 struct BackUpNowWithResticTests {
     @Test(.timeLimit(.minutes(1)))
-    func backUpNowMakesASnapshotOfThePlansFolders() async throws {
+    func backUpNowConfirmsItsSnapshotAndRefusesAnotherRepository() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -564,7 +564,10 @@ struct BackUpNowWithResticTests {
         try DestinationStore(folder: folder.appending(path: "destinations")).save(disk)
         let set = try await sets.create(plan: plan, destination: disk, newPassword: nil)
 
-        let runner = OperationRunner(store: OperationStore(folder: folder.appending(path: "operations")), repositories: { try await sets.repository(at: $0) })
+        let ended = Recorder<ResticOperation.State>()
+        let runner = OperationRunner(
+            store: OperationStore(folder: folder.appending(path: "operations")),
+            repositories: { try await sets.repository(at: $0) }, onEnded: { ended.append($0.state) })
         let scheduler = BackupScheduler(
             operations: runner, sets: sets.store,
             plans: BackupPlanStore(folder: folder.appending(path: "plans")),
@@ -588,5 +591,49 @@ struct BackUpNowWithResticTests {
         struct Snapshot: Decodable { var paths: [String] }
         let snapshots = try JSONDecoder().decode([Snapshot].self, from: data)
         #expect(snapshots.map(\.paths) == [[source.path]])
+        // Finished means that Svalbard found that snapshot itself.
+        #expect(ended.list == [.finished])
+
+        // With another repository in its place, nothing is written to it.
+        let repository = URL(filePath: set.repository), aside = folder.appending(path: "aside")
+        try FileManager.default.moveItem(at: repository, to: aside)
+        let made = await ResticRunner().run(
+            ResticCommand(name: "init", arguments: ["--no-cache"]), in: ResticRepository(location: set.repository, password: password))
+        #expect(made.outcome == .finished)
+        try await scheduler.backUpNow(set.id)
+        await runner.idle()
+        #expect(await runner.all().first?.lastError?.outcome == .otherRepository)
+        #expect(ended.list == [.finished, .failed])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: set.repository + "/snapshots").isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSnapshotOrRepositoryThatIsGoneIsNotConfirmed() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "file.txt")
+        try Data("hello".utf8).write(to: source)
+        let location = folder.appending(path: "repository")
+        let repository = ResticRepository(location: location.path, password: "disposable")
+        let id = Mutex<String?>(nil)
+        _ = await ResticRunner().run(ResticCommand(name: "init", arguments: ["--no-cache"]), in: repository) { message in
+            if case .initialized(let new) = message { id.withLock { $0 = new } }
+        }
+        let confirmation = BackupConfirmation(repositoryID: try #require(id.withLock { $0 }), resticOptions: [])
+        let restic: BackupConfirmation.Restic = { await ResticRunner().run($0, in: repository, onMessage: $1) }
+        let backup = await ResticRunner().run(ResticCommand(name: "backup", arguments: ["--no-cache", "--", source.path]), in: repository)
+        #expect(await confirmation.confirm(backup, restic) == backup)
+
+        let snapshot = try #require(backup.summary?.snapshotId)
+        try FileManager.default.removeItem(at: location.appending(path: "snapshots/\(snapshot)"))
+        #expect(await confirmation.confirm(backup, restic).outcome == .notConfirmed)
+
+        // As an empty mount point, once its share has vanished.
+        try FileManager.default.removeItem(at: location)
+        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        let gone = await confirmation.confirm(backup, restic)
+        #expect(gone.outcome == .notConfirmed)
+        #expect(gone.errorText == "Not confirmed at the destination: the repository is no longer there.")
     }
 }

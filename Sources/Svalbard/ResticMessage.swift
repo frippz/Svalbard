@@ -12,6 +12,8 @@ enum ResticMessage: Equatable, Sendable {
     /// `init` created the repository with this ID (seen with restic 0.20.0;
     /// unverified as a guarantee).
     case initialized(repositoryID: String)
+    /// The ID in what `cat config` prints, the same one `init` reported.
+    case config(repositoryID: String)
     /// All that `snapshots` prints: one line, without a message type.
     case snapshots([Snapshot])
     /// One line of `ls`. The folder itself comes first, then what is in it.
@@ -29,6 +31,10 @@ enum ResticMessage: Equatable, Sendable {
         // An error is an object, as every message with a type is.
         if command.name == "snapshots", let snapshots = decode([Snapshot].self) {
             self = .snapshots(snapshots)
+            return
+        }
+        if command.name == "cat", let config = decode(Config.self) {
+            self = .config(repositoryID: config.id)
             return
         }
         switch (decode(Kind.self)?.messageType, command.isBackup) {
@@ -61,6 +67,7 @@ enum ResticMessage: Equatable, Sendable {
     private struct Kind: Decodable { var messageType: String }
     private struct ExitError: Decodable { var code: Int32; var message: String }
     private struct Initialized: Decodable { var id: String }
+    private struct Config: Decodable { var id: String }
     private struct BackupErrorLine: Decodable {
         struct Detail: Decodable { var message: String }
         var item: String?
