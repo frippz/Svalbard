@@ -4,8 +4,7 @@ import Synchronization
 
 /// How a backup set's last backup ended. Kept apart from the backup set's own
 /// file, so writing it after every backup never risks the set's
-/// configuration. A finished backup only ended: confirming its snapshot is
-/// #52's.
+/// configuration.
 struct LastBackup: Codable, Equatable, Sendable, Identifiable {
     /// The backup set's ID.
     let id: UUID
@@ -234,7 +233,8 @@ actor BackupScheduler {
             }
             guard !plan.folders.isEmpty else { throw Failure.noFolders }
             do {
-                try await operations.add(Self.backupCommand(plan: plan, destination: destination), to: set.repository, backupSet: id)
+                try await operations.add(Self.backupCommand(plan: plan, destination: destination), to: set.repository, backupSet: id,
+                    confirmation: BackupConfirmation(repositoryID: set.repositoryID, resticOptions: destination.resticOptions))
             } catch {
                 throw Failure.notSaved(reason: error.localizedDescription)
             }

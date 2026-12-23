@@ -45,5 +45,6 @@ starts, and may take several runs.
 _Avoid_: job, task
 
 **Run**:
-One restic process working on an operation.
+One try at finishing an operation: the restic process that does the work and,
+for a backup, the checks before and after it.
 _Avoid_: attempt, execution

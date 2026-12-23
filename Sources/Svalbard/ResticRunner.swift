@@ -9,6 +9,10 @@ struct ResticCommand: Codable, Equatable, Sendable {
 
     var isBackup: Bool { name == "backup" }
 
+    /// `cat` spreads one JSON object over several lines, also with `--json`
+    /// (seen with restic 0.20.0; unverified as a guarantee).
+    var printsOneObject: Bool { name == "cat" }
+
     /// Text that a restic pattern matches as it is. These characters would
     /// mean more: https://pkg.go.dev/path/filepath#Match. By Unicode scalar,
     /// since "[" and a combining accent are one `Character`, and not "[".
@@ -34,7 +38,8 @@ extension ResticRepository: CustomStringConvertible, CustomDebugStringConvertibl
 /// How a restic process ended. It repeats what restic said, which is not yet
 /// proof of a backup: see docs/backup-runner.md#a-backup-run.
 enum ResticOutcome: Codable, Equatable, Sendable {
-    /// Exit 0. After a backup, the snapshot must still be confirmed.
+    /// Exit 0. For a backup's operation, `BackupConfirmation` found the
+    /// snapshot too.
     case finished
     /// A backup that left something out. Show both `ResticResult.errors` and
     /// `ResticResult.errorText`: a whole source that is missing or cannot be
@@ -51,6 +56,11 @@ enum ResticOutcome: Codable, Equatable, Sendable {
     /// Svalbard's own checks of a restore, which restic does not make.
     case restoreFolderMissing
     case notRestored
+    /// Svalbard's own checks of a backup: `BackupConfirmation`.
+    case otherRepository
+    case notConfirmed
+    /// Saved by a Svalbard that did not yet save what to confirm.
+    case nothingToConfirm
     case failed(Failure)
 
     enum Failure: Codable, Equatable, Sendable {
@@ -143,11 +153,17 @@ struct ResticRunner: Sendable {
         }
         let reading = Task {
             var summary: BackupSummary?
+            var object = Data()
             for await line in out.lines {
+                if command.printsOneObject {
+                    object.append(line)
+                    continue
+                }
                 guard let message = ResticMessage(line: line, from: command) else { continue }
                 if case .summary(let last) = message { summary = last }
                 onMessage(message)
             }
+            if let message = ResticMessage(line: object, from: command) { onMessage(message) }
             return summary
         }
         let readingErrors = Task {

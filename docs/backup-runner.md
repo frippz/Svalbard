@@ -12,7 +12,9 @@ and runs them as [Shape](#shape) says, one restic process per repository at a
 time; it retries a failed run after 5, 15 and 60 minutes and then ends the
 operation failed, and shows a failed or incomplete one in the menu bar. A
 backup's stays there until a later backup of its backup set finishes. It
-retries exit 11 like any failure and confirms no snapshot. `BackupSets`
+retries exit 11 like any failure. `BackupConfirmation` checks the repository ID
+before and after each backup, and the snapshot after it; the
+[mount checks](#vanished-mounts) are not built. `BackupSets`
 creates a backup set's repository with `restic init`, after saving the
 [encryption password](#credentials), then saves the backup set with the
 repository ID; it reads both secrets for each run. The main window creates
@@ -22,8 +24,7 @@ folder of its own inside its destination. `BackupScheduler` adds a
 when the user chooses Back Up Now, as [Scheduling](#scheduling) says, except
 watching for a destination to become reachable and notifying the user. It
 records when each backup ended, and keeps the Mac from idle sleep while a
-backup runs. A backup that exits 0 has only ended: its snapshot is not yet
-confirmed. The main window and the menu bar menu show each backup set's
+backup runs. The main window and the menu bar menu show each backup set's
 [progress](#backup-progress), and the main window can cancel a backup. The main window [lists snapshots](#listing-snapshots) and
 [restores](#restoring-files) from them, except from an archive class.
 Everything else here is planned. The design
@@ -44,12 +45,14 @@ Claims marked "seen in #8" were observed in the
 - An **operation** is one thing to finish: a backup, a restore, a check, a
   removal of old snapshots. It is saved to disk before it starts, so it
   outlives the process.
-- A **run** is one restic process working on an operation. An operation may
-  need several.
+- A **run** is one try at finishing an operation: the restic process that does
+  the work and, for a backup, the [checks](#a-backup-run) before and after it.
+  An operation may need several.
 
 An operation's file holds what the user asked for, its state, how many runs
-failed, the process ID and start time of its current run, and its last error. It
-never holds a secret. Each run builds its restic command afresh, from those choices and the
+failed, the process ID and start time of its current restic process, its last
+error and, for a backup, what its checks need. It never holds a secret.
+Each run builds its restic command afresh, from those choices and the
 current settings, so recovery from sleep, quit, crash, network loss and restart
 is one rule: **start the operation's next run.** At launch, Svalbard first stops a restic
 process that a crashed Svalbard left running.
@@ -100,7 +103,8 @@ when a backup ends. Evaluating when a destination becomes reachable is planned.
    it must equal the one saved when the backup set was created. This replaces
    the marker file the [NAS
    research](research/0007-nas-lifecycle/README.md#disconnected-mount-guards)
-   tested. This step comes before every restic command, not only a backup.
+   tested. This step comes before every restic command, not only a backup;
+   so far only a backup has it.
 2. Run `restic backup --json` and keep its output. It leaves out
    `.Spotlight-V100` and `.Trashes` directly inside each of the plan's folders:
    the search index and Trash that macOS keeps at the top of a disk. macOS
@@ -108,23 +112,25 @@ when a backup ends. Evaluating when a destination becomes reachable is planned.
    every backup of a whole disk would be incomplete. One that is itself a
    folder of the plan, or holds one, is not left out.
 3. Check the mount and repository ID again.
-4. Ask the repository for the snapshot ID that the backup's summary named.
+4. Ask the repository for the snapshot ID that the backup's summary named,
+   without restic's local cache, which proves nothing about the destination.
 5. Record the result.
 
 **Exit 0 is not success.** When a share was unmounted during a backup, restic
 wrote 444 MiB into the empty mount point on the startup disk, said "snapshot
 ... saved" and exited 0
 ([NAS run](research/0007-nas-lifecycle/README.md#nas-run)). A backup succeeded
-only when steps 3 and 4 also pass. That proves the snapshot is there, not that
-it can be restored; only a verified restore does.
+only when steps 3 and 4 also pass; otherwise the run failed and is retried. That
+proves the snapshot is there, not that it can be restored; only a verified
+restore does.
 
 Svalbard runs `restic init` only when the user creates a backup set. A
 repository that has gone missing is an error, never a reason to create one.
 
 | Exit | Meaning ([scripting](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L148-L176)) | Svalbard |
 | --- | --- | --- |
-| 0 | done | success, if steps 3 and 4 pass |
-| 3 | backup: some files could not be read | incomplete, if steps 3 and 4 pass, otherwise failed; the files are listed |
+| 0 | done | success, if steps 3 and 4 pass, otherwise failed, retried |
+| 3 | backup: some files could not be read | incomplete, if steps 3 and 4 pass, otherwise failed, retried; the files are listed |
 | 3 | forget: some snapshots could not be removed | failed, retried; prune does not run |
 | 10 | no repository | stop and tell the user |
 | 11 | locked | see [Locks](#locks) |
