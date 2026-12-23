@@ -11,7 +11,7 @@ tooling; this project's requirements override both.
   way-of-working check and the one-owner-per-rule documentation model.
 - The [pipeline](../../WAY_OF_WORKING.md#pipeline-idea-to-merged): `/triage`
   as single intake, `/to-spec` and `/to-tickets` for larger work,
-  `/work-ticket` from contract to pull request, maintainers merge.
+  `/work-ticket` from contract to pull request.
 - GitHub Issues as the tracker: the state and kind labels, the contract
   permission check, native dependencies and the qualifying query, in the
   [issue tracker doc](issue-tracker.md).
@@ -32,6 +32,9 @@ tooling; this project's requirements override both.
 
 ## Changed
 
+- **Auto-merge instead of a maintainer's merge.** The developer chose to have
+  GitHub merge each agent pull request once its checks pass, to speed up
+  development.
 - **Committed project instead of XcodeGen.** The developer chose to commit
   `Svalbard.xcodeproj`. It uses synchronized folders, so source files need
   no project edits, and build settings live in commented `Config/*.xcconfig`

@@ -210,8 +210,10 @@ last review needs another.
 Write the body with `pr-description`: `Closes #N`, the criteria only a human
 can verify, any standing findings and pre-existing defects fixed, the
 Review notes, and any issues filed and ideas. Run
-`git push -u origin <branch>` and `gh pr create --base main`. Report the URL and stop: merging
-and closing the ticket belong to a maintainer.
+`git push -u origin <branch>` and `gh pr create --base main`, then turn on
+auto-merge, as [AGENTS.md](../../../AGENTS.md#git-workflow) allows, with
+`gh pr merge <PR> --auto --squash`. Report the URL, whether auto-merge is on
+and what only a human can verify, and stop.
 
 ## Update run
 
