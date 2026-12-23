@@ -89,7 +89,8 @@ Retrieval, which can all be read at once. The archive classes are
 
 Every restic command on the backup set's repository gets the class as
 `-o s3.storage-class=<class>`, `init` included, since even a restore writes an
-object: its lock. A command that only reads gets it too, where it changes
+object: its lock
+([cmd_restore.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/cmd_restore.go#L149)). A command that only reads gets it too, where it changes
 nothing. A backup set saved before classes existed is Standard, S3's
 [default](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html).
 A folder destination has no class and gets no option.

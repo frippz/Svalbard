@@ -15,7 +15,7 @@ struct RestoreCommandTests {
         ]))
     }
 
-    /// A restore writes its lock.
+    /// A restore writes too: docs/backup-runner.md#s3-storage-classes.
     @Test(arguments: S3StorageClass.allCases)
     func aRestoreFromS3GetsItsBackupSetsStorageClass(_ storageClass: S3StorageClass) async throws {
         try await withSetup { setup in
