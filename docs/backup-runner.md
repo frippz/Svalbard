@@ -17,7 +17,8 @@ before and after each backup, and the snapshot after it; the
 [mount checks](#vanished-mounts) are not built. `BackupSets`
 creates a backup set's repository with `restic init`, after saving the
 [encryption password](#credentials), then saves the backup set with the
-repository ID; it reads both secrets for each run. The main window creates
+repository ID; it reads both secrets for each run. On S3 the user first chooses
+the backup set's [storage class](#s3-storage-classes). The main window creates
 backup plans, destinations and backup sets, each set's repository in a new
 folder of its own inside its destination. `BackupScheduler` adds a
 `restic backup` operation when a backup set's schedule says it is due, or
@@ -77,6 +78,32 @@ plan's other backup sets are unaffected. See [Open questions](#open-questions).
   Disk Access grant [covered both](research/0044-full-disk-access/README.md#what-the-app-and-restic-could-read).
   After that its hash is no longer the pinned one; the app's signature covers
   it instead.
+
+## S3 storage classes
+
+Each backup set on S3 has a storage class, chosen before its repository is
+created and never changed, as [ADR 0003](adr/0003-backup-sets.md) decides.
+Svalbard offers Standard, Standard-IA, One Zone-IA and Glacier Instant
+Retrieval, which can all be read at once. The archive classes are
+[planned](#restoring-from-glacier).
+
+Every restic command on the backup set's repository gets the class as
+`-o s3.storage-class=<class>`, `init` included, since even a restore writes an
+object: its lock. A command that only reads gets it too, where it changes
+nothing. A backup set saved before classes existed is Standard, S3's
+[default](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html).
+A folder destination has no class and gets no option.
+
+For these classes restic puts metadata in the chosen class too, not only the
+backed up data
+([which objects](research/0002-glacier-restic/README.md#restics-cold-storage-support)).
+In Standard-IA, One Zone-IA and Glacier Instant Retrieval:
+
+- small objects, such as locks, snapshots and small index files, are billed as
+  128 KB, the classes' minimum size
+  ([storage classes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html));
+- reading metadata outside restic's cache has the class's
+  [retrieval fee](https://aws.amazon.com/s3/pricing/), also for a backup.
 
 ## Scheduling
 

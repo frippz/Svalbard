@@ -32,5 +32,10 @@ across a repository would mix
 - Dropping a folder, a destination or a plan deletes no backups. A dropped
   folder's old backups expire through normal retention. Deleting a backup
   set's repository is a separate, confirmed step.
+- A backup set's storage class is chosen when the set is created and never
+  changes. restic writes
+  [only new objects in a new class](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/s3/s3.go#L281-L288),
+  so a change would leave a mix. Another class means a new backup set and a
+  full upload.
 - All repositories share one encryption password, so one recovery kit covers
   them and one leak exposes them all.

@@ -96,7 +96,7 @@ struct BackupScheduleTests {
 
 struct NextBackupTests {
     private let now = at("2027-01-15T12:00:00Z")
-    private let set = BackupSet(id: UUID(), planID: UUID(), destinationID: UUID(), repository: "/r", repositoryID: "abc", schedule: .every(hours: 1))
+    private let set = BackupSet(id: UUID(), planID: UUID(), destinationID: UUID(), repository: "/r", repositoryID: "abc", storageClass: nil, schedule: .every(hours: 1))
 
     private func next(_ status: BackupScheduler.Status, schedule: BackupSchedule? = .every(hours: 1)) -> BackupScheduler.Status.Next {
         var set = set
@@ -127,7 +127,7 @@ struct SavedBeforeSchedulesTests {
 
     @Test func aScheduleIsSavedAndLoadsBack() throws {
         for schedule in [BackupSchedule.manual, .every(hours: 6), .daily(hour: 21, minute: 15)] {
-            let set = BackupSet(id: UUID(), planID: UUID(), destinationID: UUID(), repository: "/r", repositoryID: "abc", schedule: schedule)
+            let set = BackupSet(id: UUID(), planID: UUID(), destinationID: UUID(), repository: "/r", repositoryID: "abc", storageClass: nil, schedule: schedule)
             #expect(try JSONDecoder().decode(BackupSet.self, from: JSONEncoder().encode(set)) == set)
         }
     }
@@ -216,7 +216,7 @@ private struct Setup {
 
     @discardableResult
     func backupSet(_ schedule: BackupSchedule?, repository: String = "/r") throws -> BackupSet {
-        let set = BackupSet(id: UUID(), planID: plan.id, destinationID: destination.id, repository: repository, repositoryID: "abc", schedule: schedule)
+        let set = BackupSet(id: UUID(), planID: plan.id, destinationID: destination.id, repository: repository, repositoryID: "abc", storageClass: nil, schedule: schedule)
         try sets.save(set)
         return set
     }
@@ -256,7 +256,7 @@ private func withSetup(restic: URL? = nil, _ body: (Setup) async throws -> Void)
 struct BackupSchedulerTests {
     @Test func eachFolderOfThePlanLeavesOutItsOwn() {
         let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/", "/a*b"])
-        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")), storageClass: nil)
         #expect(command.arguments == [
             "--exclude", "/.Spotlight-V100", "--exclude", "/.Trashes",
             "--exclude", #"/a\*b/.Spotlight-V100"#, "--exclude", #"/a\*b/.Trashes"#,
@@ -264,11 +264,30 @@ struct BackupSchedulerTests {
         ])
     }
 
+    /// The checks before and after it get the same options.
+    @Test(.timeLimit(.minutes(1)), arguments: S3StorageClass.allCases)
+    func aBackupToS3GetsItsBackupSetsStorageClass(_ storageClass: S3StorageClass) async throws {
+        try await withSetup { setup in
+            let s3 = Destination(id: setup.destination.id, name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
+            try DestinationStore(folder: setup.folder.appending(path: "destinations")).save(s3)
+            let set = BackupSet(id: UUID(), planID: setup.plan.id, destinationID: s3.id, repository: "/r", repositoryID: "abc", storageClass: storageClass)
+            try setup.sets.save(set)
+            // Only the scheduler, so the operation stays as it was added.
+            await setup.scheduler.start()
+            try await setup.scheduler.backUpNow(set.id)
+            let operation = try #require(await setup.runner.all().first)
+            let options = ["-o", "s3.region=eu-north-1", "-o", "s3.storage-class=\(storageClass.rawValue)"]
+            #expect(operation.command.name == "backup")
+            #expect(operation.command.arguments.starts(with: options))
+            #expect(operation.confirmation?.resticOptions == options)
+        }
+    }
+
     /// Or the folder would be missing from a backup that says it finished.
     @Test(arguments: ["/disk/.Trashes", "/disk/.Trashes/", "/disk/.Trashes/mine", "/disk/.Trashes/\u{301}x"])
     func aFolderOfThePlanIsNeverLeftOut(_ chosen: String) {
         let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/disk", chosen])
-        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+        let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")), storageClass: nil)
         let options = command.arguments.prefix { $0 != "--" }
         #expect(!options.contains("/disk/.Trashes"))
         #expect(options.contains("/disk/.Spotlight-V100"))
@@ -562,7 +581,7 @@ struct BackUpNowWithResticTests {
         try BackupPlanStore(folder: folder.appending(path: "plans")).save(plan)
         let disk = Destination(id: UUID(), name: "Disk", kind: .folder(path: destination.path))
         try DestinationStore(folder: folder.appending(path: "destinations")).save(disk)
-        let set = try await sets.create(plan: plan, destination: disk, newPassword: nil)
+        let set = try await sets.create(plan: plan, destination: disk, storageClass: nil, newPassword: nil)
 
         let ended = Recorder<ResticOperation.State>()
         let runner = OperationRunner(

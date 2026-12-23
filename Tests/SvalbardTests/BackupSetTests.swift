@@ -59,8 +59,8 @@ private struct Setup {
         (try? FileManager.default.contentsOfDirectory(atPath: destinationFolder.path).isEmpty) ?? true
     }
 
-    func create(_ plan: BackupPlan? = nil, at destination: Destination? = nil, newPassword: BackupSets.NewPassword?, id: UUID = UUID()) async throws -> BackupSet {
-        try await sets.create(plan: plan ?? self.plan, destination: destination ?? self.destination, newPassword: newPassword, id: id)
+    func create(_ plan: BackupPlan? = nil, at destination: Destination? = nil, storageClass: S3StorageClass? = nil, newPassword: BackupSets.NewPassword?, id: UUID = UUID()) async throws -> BackupSet {
+        try await sets.create(plan: plan ?? self.plan, destination: destination ?? self.destination, storageClass: storageClass, newPassword: newPassword, id: id)
     }
 
     /// restic itself, not Svalbard, reads the repository's ID.
@@ -181,11 +181,40 @@ struct BackupSetCreationTests {
     }
 
     /// The region is given, so a missing bucket is made there.
-    @Test func initGivesAnS3DestinationsRegion() {
-        let s3 = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
-        #expect(BackupSets.initCommand(at: s3) == ResticCommand(name: "init", arguments: ["--no-cache", "-o", "s3.region=eu-north-1"]))
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        (S3StorageClass.standard, "STANDARD"), (.standardIA, "STANDARD_IA"),
+        (.oneZoneIA, "ONEZONE_IA"), (.glacierInstantRetrieval, "GLACIER_IR"),
+    ])
+    func initGivesAnS3DestinationsRegionAndTheClassThatIsSaved(_ storageClass: S3StorageClass, _ name: String) async throws {
+        try await withFolder { folder in
+            let stub = folder.appending(path: "stub")
+            try Data(#"""
+                #!/bin/sh
+                printf '%s\n' "$@" >'\#(folder.path)/arguments'
+                echo '{"message_type":"initialized","id":"abc","repository":"r"}'
+                """#.utf8).write(to: stub)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+            let setup = Setup(folder: folder, savedPassword: password, s3Key: key, restic: ResticRunner(executable: stub))
+            let s3 = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
+
+            let made = try await setup.create(at: s3, storageClass: storageClass, newPassword: nil)
+            #expect(made.storageClass == storageClass)
+            #expect(setup.savedSets == [made])
+            let arguments = try String(contentsOf: folder.appending(path: "arguments"), encoding: .utf8).split(separator: "\n").map(String.init)
+            #expect(arguments.contains("init"))
+            #expect(arguments.contains(["-o", "s3.region=eu-north-1", "-o", "s3.storage-class=\(name)"]))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFolderHasNoStorageClass() async throws {
         let folder = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/Users/me/Backups"))
-        #expect(BackupSets.initCommand(at: folder) == ResticCommand(name: "init", arguments: ["--no-cache"]))
+        #expect(BackupSets.initCommand(at: folder, storageClass: nil) == ResticCommand(name: "init", arguments: ["--no-cache"]))
+        try await withFolder { folder in
+            let setup = Setup(folder: folder, savedPassword: password)
+            let made = try await setup.create(storageClass: .standardIA, newPassword: nil)
+            #expect(made.storageClass == nil)
+        }
     }
 
     @Test(arguments: [
@@ -338,12 +367,37 @@ struct BackupSetRepositoryTests {
     }
 }
 
+struct SavedStorageClassTests {
+    private func load(_ storageClass: String) throws -> BackupSet {
+        let json = """
+            {"destinationID":"\(UUID())","id":"\(UUID())","planID":"\(UUID())","repository":"/r","repositoryID":"abc"\(storageClass)}
+            """
+        return try JSONDecoder().decode(BackupSet.self, from: Data(json.utf8))
+    }
+
+    @Test func aBackupSetWithoutAClassIsStandardOnS3AndHasNoneInAFolder() throws {
+        let set = try load("")
+        let s3 = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
+        #expect(s3.storageClass(set.storageClass) == .standard)
+        #expect(s3.resticOptions(set.storageClass) == ["-o", "s3.region=eu-north-1", "-o", "s3.storage-class=STANDARD"])
+        let folder = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/Users/me/Backups"))
+        #expect(folder.storageClass(set.storageClass) == nil)
+        #expect(folder.resticOptions(set.storageClass).isEmpty)
+    }
+
+    @Test func aSavedClassLoadsBackAndAnUnknownOneIsNeverTakenForAnother() throws {
+        let set = try load(#","storageClass":"GLACIER_IR""#)
+        #expect(set.storageClass == .glacierInstantRetrieval)
+        #expect(throws: DecodingError.self) { try load(#","storageClass":"FUTURE""#) }
+    }
+}
+
 struct BackupSetStoreTests {
     @Test func savesAndLoadsAndReportsWhatItCannotRead() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = BackupSetStore(folder: folder)
-        let set = BackupSet(id: UUID(), planID: UUID(), destinationID: UUID(), repository: "/r", repositoryID: "abc")
+        let set = BackupSet(id: UUID(), planID: UUID(), destinationID: UUID(), repository: "/r", repositoryID: "abc", storageClass: nil)
         try store.save(set)
         try Data("{".utf8).write(to: folder.appending(path: "broken.json"))
 

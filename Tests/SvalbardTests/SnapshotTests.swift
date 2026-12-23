@@ -60,7 +60,7 @@ struct SnapshotReaderTests {
     private let password = "disposable"
 
     private func backupSet(_ repository: String) -> BackupSet {
-        BackupSet(id: UUID(), planID: UUID(), destinationID: destination.id, repository: repository, repositoryID: "abc")
+        BackupSet(id: UUID(), planID: UUID(), destinationID: destination.id, repository: repository, repositoryID: "abc", storageClass: nil)
     }
 
     private func reader(password: String = "disposable") -> SnapshotReader {

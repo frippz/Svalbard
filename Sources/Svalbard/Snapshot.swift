@@ -128,7 +128,7 @@ struct SnapshotReader: Sendable {
             throw Failure.secrets(reason: (error as? BackupSetError)?.localizedDescription ?? "The encryption password or S3 access key could not be read from the Keychain. Check the S3 access key in Settings and the encryption password.")
         }
         let messages = Mutex<[ResticMessage]>([])
-        let command = ResticCommand(name: name, arguments: destination.resticOptions + options + ["--no-lock"] + arguments)
+        let command = ResticCommand(name: name, arguments: destination.resticOptions(backupSet.storageClass) + options + ["--no-lock"] + arguments)
         let result = await restic.run(command, in: repository) { message in
             messages.withLock { $0.append(message) }
         }

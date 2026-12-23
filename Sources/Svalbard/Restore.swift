@@ -98,7 +98,7 @@ struct Restorer: Sendable {
                 .arguments.reduce(0) { $0 + $1.utf8.count + 1 + MemoryLayout<Int>.size }
             guard size < Int(ARG_MAX) / 2 else { throw Failure.tooManyItems }
             let target = try makeFolder(named: Self.folderName(plan: plan, time: snapshot.time), in: parent)
-            let command = Restore.command(names, in: folder, of: snapshot.id, to: target.path, options: destination.resticOptions + options)
+            let command = Restore.command(names, in: folder, of: snapshot.id, to: target.path, options: destination.resticOptions(backupSet.storageClass) + options)
             do {
                 let id = try await operations.add(command, to: backupSet.repository, restore: Restore(
                     plan: plan, destination: destination.name, snapshot: snapshot.id, snapshotTime: snapshot.time,

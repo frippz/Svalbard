@@ -242,12 +242,12 @@ final class BackupLibrary {
 
     /// Creates the plan's backup set at the destination. `BackupSets` logs
     /// every failure; this shows it.
-    func createBackupSet(plan: BackupPlan, destination: Destination, newPassword: BackupSets.NewPassword?) async {
+    func createBackupSet(plan: BackupPlan, destination: Destination, storageClass: S3StorageClass?, newPassword: BackupSets.NewPassword?) async {
         guard creating == nil else { return }
         creating = (plan.id, destination.id)
         defer { creating = nil }
         do {
-            _ = try await sets.create(plan: plan, destination: destination, newPassword: newPassword)
+            _ = try await sets.create(plan: plan, destination: destination, storageClass: storageClass, newPassword: newPassword)
         } catch let error as BackupSetError {
             failure = Failure(message: error.localizedDescription, opensSettings: error == .noS3AccessKey)
         } catch {

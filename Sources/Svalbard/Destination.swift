@@ -49,10 +49,21 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
     /// which `s3.region` sets
     /// (https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/s3/s3.go#L69-L74),
     /// so the bucket is made in the destination's region.
-    var resticOptions: [String] {
+    ///
+    /// - Parameter storageClass: the backup set's.
+    func resticOptions(_ storageClass: S3StorageClass?) -> [String] {
+        guard case .s3(let region, _, _) = kind, let storageClass = self.storageClass(storageClass) else { return [] }
+        return ["-o", "s3.region=\(region)", "-o", "s3.storage-class=\(storageClass.rawValue)"]
+    }
+
+    /// The class of a backup set here that was saved with `saved`: none in a
+    /// folder, and on S3 Standard when it was saved before classes existed,
+    /// since restic then used S3's default:
+    /// https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html
+    func storageClass(_ saved: S3StorageClass?) -> S3StorageClass? {
         switch kind {
-        case .folder: []
-        case .s3(let region, _, _): ["-o", "s3.region=\(region)"]
+        case .folder: nil
+        case .s3: saved ?? .standard
         }
     }
 

@@ -6,8 +6,8 @@ Vault.
 
 **Status:** early development. The main window creates backup plans, destinations
 (a folder on this Mac or an Amazon S3 bucket) and backup sets, each with its
-own encrypted [restic](docs/adr/0002-restic-engine.md) repository and one
-encryption password kept in the Keychain. Settings can store an Amazon S3
+own encrypted [restic](docs/adr/0002-restic-engine.md) repository, on S3 in a
+storage class chosen for it, and one encryption password kept in the Keychain. Settings can store an Amazon S3
 access key in the Keychain and make Svalbard start at login. Backups run on
 each backup set's schedule or on demand, and count as done only once Svalbard
 has found the new snapshot in the backup set's repository. A backup set's

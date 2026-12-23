@@ -68,7 +68,7 @@ struct BackupLibraryTests {
         var destination = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/Users/me/Backups"))
         #expect(await library.save(destination))
         try BackupSetStore(folder: folder.appending(path: "sets")).save(
-            BackupSet(id: UUID(), planID: UUID(), destinationID: destination.id, repository: "/Users/me/Backups/x", repositoryID: "abc"))
+            BackupSet(id: UUID(), planID: UUID(), destinationID: destination.id, repository: "/Users/me/Backups/x", repositoryID: "abc", storageClass: nil))
         await library.load()
 
         destination.name = "Backup Disk"
@@ -94,7 +94,7 @@ struct BackupLibraryTests {
         let library = library()
         let plan = BackupPlan(id: UUID(), name: "Photos", folders: ["/Users/me/Pictures"])
         let destination = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
-        await library.createBackupSet(plan: plan, destination: destination, newPassword: nil)
+        await library.createBackupSet(plan: plan, destination: destination, storageClass: .standard, newPassword: nil)
         #expect(library.failure == .init(message: BackupSetError.noS3AccessKey.localizedDescription, opensSettings: true))
         #expect(library.backupSets.isEmpty)
         #expect(!library.isCreating)
