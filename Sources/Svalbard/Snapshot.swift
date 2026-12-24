@@ -93,7 +93,7 @@ struct SnapshotReader: Sendable {
                 case .noRepository: "The backup could not be found. Check that the destination is connected and holds this backup."
                 case .wrongPassword: "The encryption password does not open this backup. Check the encryption password."
                 case .failed where ResticOutcome(s3Error: result.errorText) == .s3Refused:
-                    "Amazon S3 refused the access key, or the key has expired. No backup was changed. \(ResticOperation.s3RefusedAdvice) Then try again."
+                    "\(ResticOperation.s3Refused) No backup was changed. \(ResticOperation.s3RefusedAdvice) Then try again."
                 default: "\(ResticOperation.Failure(result).summary)\nNo backup was changed. Check the destination, then try again."
                 }
             case .noSize: "restic did not say how large the files are. Nothing was restored or requested. Try again, or restart Svalbard."

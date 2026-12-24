@@ -96,17 +96,22 @@ enum ResticOutcome: Codable, Equatable, Sendable {
     /// "Access Denied" for any 403, since HEAD has no body that says more, and
     /// "400 Bad Request", which is probably an expired session:
     /// docs/research/0008-glacier-live-run/README.md#what-went-wrong-while-waiting.
-    /// The rest are S3's own messages:
-    /// https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html
+    /// S3 itself may say more, such as which permission is missing:
+    /// https://docs.aws.amazon.com/AmazonS3/latest/userguide/troubleshoot-403-errors.html#access-denied-message-examples
+    /// https://docs.aws.amazon.com/AmazonS3/latest/API/API_Error.html
+    /// (the texts about a signature or token: unverified). The feature flag's
+    /// are restic's own.
     ///
-    /// Only the end of a line counts, since a file's name can hold the same
-    /// words before it.
+    /// The words of a short text count only at the end of a line, since a
+    /// file's name can hold them before it.
     init?(s3Error text: String) {
-        let refusal = #/.*(Access Denied|400 Bad Request|does not exist in our records|Check your key and signing method|token has expired|token included in the request is (invalid|expired))\.?/#
+        let refusal = #/.*User: .* is not authorized to perform: .*|.*(Access Denied|400 Bad Request|does not exist in our records|Check your key and signing method|token has expired|token included in the request is (invalid|expired))\.?/#
         let flag = #/Fatal: .*(feature flag `s3-restore` is required|unknown feature flag "s3-restore").*/#
         let lines = text.split(separator: "\n")
-        // Another reason, such as a full disk, must not be hidden.
-        let items = lines.filter { $0.hasPrefix("ignoring error for ") }
+        // Another reason, such as a full disk, must not be hidden. A file
+        // that was refused is also reported as missing afterwards:
+        // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L467-L475
+        let items = lines.filter { $0.hasPrefix("ignoring error for ") && !$0.hasSuffix("no such file or directory") }
         if lines.contains(where: { $0.wholeMatch(of: flag) != nil || $0.hasPrefix("unknown feature flag ") }) {
             self = .cannotRetrieve
         } else if lines.contains(where: { $0.wholeMatch(of: refusal) != nil }), items.allSatisfy({ $0.wholeMatch(of: refusal) != nil }) {

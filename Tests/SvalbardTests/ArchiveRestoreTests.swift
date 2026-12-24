@@ -52,7 +52,7 @@ struct ArchiveRestoreMessageTests {
         for _ in 1...3 { reading.add(.restoreStatus(RestoreStatus(percentDone: 0.25))) }
         #expect(reading.packsAwaited == 6)
         reading.add(.restoreStatus(RestoreStatus(percentDone: 0.26)))
-        #expect(reading.packsAwaited == nil && reading.status?.fraction == 0.26)
+        #expect(reading.packsAwaited == nil && reading.status?.fraction == 0.26 && reading.hasRestored)
     }
 
     @Test(arguments: [
@@ -70,6 +70,8 @@ struct ArchiveRestoreMessageTests {
         // Nor is another reason hidden.
         ("ignoring error for /a: Access Denied.\nignoring error for /b: no space left on device", nil),
         ("ignoring error for /a: Access Denied.\nFatal: There were 1 errors", .s3Refused),
+        ("ignoring error for /a: Access Denied.\nignoring error for /a: open /t/a: no such file or directory", .s3Refused),
+        ("Fatal: User: arn:aws:iam::111122223333:user/x is not authorized to perform: s3:RestoreObject on resource: \"arn\" because no policy allows it", .s3Refused),
     ])
     func whatS3RefusesIsToldInSvalbardsOwnWords(_ text: String, _ outcome: ResticOutcome?) {
         #expect(ResticOutcome(s3Error: text) == outcome)
@@ -460,7 +462,15 @@ struct ArchiveRestoreRunTests {
             #expect(restore.operation.restore?.retrieval?.requestedAt == start + 1 + 30 * hour)
             #expect(restore.stateText.contains("bringing back 6 packs") && restore.stateText.contains("expected by"))
 
-            // A run that cannot reach S3 changes neither.
+            // A run that finds every pack ready says nothing of a wait.
+            try setup.script("restore", "echo '[0:01] 0.00%  0'; echo '[0:02] 40.00%  1'; exit 1")
+            setup.advance(hour)
+            await runner.startDue()
+            await runner.idle()
+            restore = try #require(await runner.restores().first)
+            #expect(!restore.stateText.contains("bringing back") && restore.operation.restore?.retrieval?.requestedAt == start + 1 + 30 * hour)
+
+            // One that cannot reach S3 changes neither.
             try setup.script("restore", "exit 1")
             setup.advance(47 * hour)
             await runner.startDue()

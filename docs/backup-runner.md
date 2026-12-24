@@ -383,7 +383,8 @@ seconds once its login had expired (seen in #8).
 **Refused credentials** are retried too, since a corrected key in Settings
 finishes the restore, and shown at once with what to check. restic reported a
 refused key only as "Access Denied" (seen with restic 0.20.0 against the
-stand-in; unverified for S3), so Svalbard does not claim to know why.
+stand-in; unverified for S3), so Svalbard cannot tell an expired key from one
+that lacks a permission, and names both.
 
 **Cancelling** stops restic, not the retrievals already requested, which are
 still billed. Svalbard says so.

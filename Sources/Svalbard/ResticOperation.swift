@@ -80,6 +80,8 @@ extension ResticOperation {
     /// https://docs.aws.amazon.com/AmazonS3/latest/API/API_RestoreObject.html
     static let s3RefusedAdvice = "Check the S3 access key in Settings, and that AWS allows it to read and restore objects in the bucket (s3:GetObject and s3:RestoreObject)."
 
+    static let s3Refused = "Amazon S3 refused the access key, or the key has expired."
+
     static let stillBilled = "Any retrievals already requested from Amazon S3 are still billed."
 
     static let retryDelays: [TimeInterval] = [5 * 60, 15 * 60, 60 * 60]
@@ -167,7 +169,7 @@ extension ResticOperation.Failure {
         case .restoreFolderMissing: text = ["The folder to restore into no longer exists."]
         case .otherRepository: text = ["The destination holds another repository than this backup's."]
         case .nothingToConfirm: text = ["An earlier version of Svalbard saved this backup, so it can't be confirmed."]
-        case .s3Refused: text = ["Amazon S3 refused the access key, or the key has expired."]
+        case .s3Refused: text = [ResticOperation.s3Refused]
         case .cannotRetrieve: text = ["This Svalbard can't ask Amazon S3 to bring archived files back."]
         default: break
         }

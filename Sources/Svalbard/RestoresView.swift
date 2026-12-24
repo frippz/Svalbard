@@ -136,7 +136,8 @@ extension RestoreProgress {
 
     private static func packs(_ count: Int) -> String { "\(count) \(count == 1 ? "pack" : "packs")" }
 
-    /// S3 does not stop when a run does.
+    /// S3 does not stop when a run does (seen in #8):
+    /// docs/research/0008-glacier-live-run/README.md#results
     private var goesOn: String {
         retrieval?.packsAwaited.map { " Meanwhile Amazon S3 goes on bringing back \(Self.packs($0)).\(wait)" } ?? ""
     }

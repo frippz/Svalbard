@@ -273,13 +273,14 @@ actor OperationRunner {
             case .status(let status):
                 progress.backups.withLock { $0[id, default: BackupReading()].add(status, at: now()) }
             case .restoreStatus, .retrieving:
-                let waits = progress.restores.withLock {
-                    $0[id, default: RestoreReading()].add(message)
-                    return $0[id]?.packsAwaited != nil
+                let (before, after) = progress.restores.withLock { all in
+                    let before = all[id]?.packsAwaited
+                    all[id, default: RestoreReading()].add(message)
+                    return (before, all[id]?.packsAwaited)
                 }
-                awake?.hold(!waits)
-                // Saved while it waits, for after a crash too.
-                if case .retrieving = message { Task { await self.saveRetrieval(id, at: now()) } }
+                awake?.hold(after == nil)
+                // Saved at once, for after a crash too.
+                if before != after { Task { await self.saveRetrieval(id) } }
             default: break
             }
         }, onStart: { process in
@@ -298,16 +299,17 @@ actor OperationRunner {
     }
 
     /// Keeps what the run said about its retrieval, if anything.
-    private func saveRetrieval(_ id: ResticOperation.ID, at date: Date) {
-        guard let reading = progress.restores.withLock({ $0[id] }), reading.hasRequested, var operation = operations[id] else { return }
-        if operation.restore?.retrieval?.requestedAt == nil { operation.restore?.retrieval?.requestedAt = date }
+    private func saveRetrieval(_ id: ResticOperation.ID) {
+        guard let reading = progress.restores.withLock({ $0[id] }), reading.hasRequested || reading.hasRestored,
+              var operation = operations[id], operation.isArchiveRestore else { return }
+        if reading.hasRequested, operation.restore?.retrieval?.requestedAt == nil { operation.restore?.retrieval?.requestedAt = now() }
         operation.restore?.retrieval?.packsAwaited = reading.packsAwaited
         operations[id] = operation
         save(operation)
     }
 
     private func ended(_ id: ResticOperation.ID, _ result: ResticResult) {
-        saveRetrieval(id, at: now())
+        saveRetrieval(id)
         runs[id] = nil
         progress.backups.withLock { $0[id] = nil }
         progress.restores.withLock { $0[id] = nil }
@@ -488,27 +490,31 @@ struct RestoreProgress: Sendable, Identifiable {
 struct RestoreReading: Sendable {
     private(set) var status: RestoreStatus?
     private(set) var hasRequested = false
+    /// Whether data came, also in a run that found every pack ready and so
+    /// never said that it waits.
+    private(set) var hasRestored = false
     /// `nil` unless it only waits. restic does not say when the wait is over,
     /// so it is once the first data has come:
     /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/filerestorer.go#L209-L215
     private(set) var packsAwaited: Int?
-    /// How far the restore was when the wait began, as a later run finds some
-    /// files already there.
-    private var fractionAtWait: Double?
+    /// How far the restore was when the run or its wait began, as a later run
+    /// finds some files already there.
+    private var firstFraction: Double?
 
     mutating func add(_ message: ResticMessage) {
         switch message {
         case .retrieving(let packs):
             hasRequested = true
             packsAwaited = packs
-            fractionAtWait = nil
+            hasRestored = false
+            firstFraction = nil
         case .restoreStatus(let status):
             self.status = status
-            guard packsAwaited != nil else { return }
-            if let fractionAtWait {
-                if status.fraction != fractionAtWait { packsAwaited = nil }
-            } else {
-                fractionAtWait = status.fraction
+            if firstFraction == nil {
+                firstFraction = status.fraction
+            } else if status.fraction != firstFraction {
+                hasRestored = true
+                packsAwaited = nil
             }
         default: break
         }
