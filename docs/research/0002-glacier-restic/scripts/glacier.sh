@@ -177,10 +177,12 @@ scrub() (
   . "$f"
   find "$results" -type f -name '*.log' -print0 | S_BUCKET=$BUCKET S_ACCOUNT=$ACCOUNT \
     S_REGION=$REGION S_HOME=$HOME S_HOST=$(hostname) S_SHORT=$(hostname -s) S_USER=$(id -un) \
+    S_PROFILE=${SVALBARD_AWS_PROFILE:-} \
     xargs -0 perl -pi -e '
       # An empty pattern would reuse the last match, so skip empty values.
       for my $v (["S_BUCKET", "<bucket>"], ["S_ACCOUNT", "<account>"], ["S_REGION", "<region>"],
-                 ["S_HOME", "<home>"], ["S_HOST", "<host>"], ["S_SHORT", "<host>"], ["S_USER", "<user>"]) {
+                 ["S_HOME", "<home>"], ["S_HOST", "<host>"], ["S_SHORT", "<host>"], ["S_USER", "<user>"],
+                 ["S_PROFILE", "<profile>"]) {
         my $s = $ENV{$v->[0]}; s/\Q$s\E/$v->[1]/g if length $s;
       }'
 )
@@ -341,6 +343,7 @@ setup() {
     local suffix; suffix=$(openssl rand -hex 6)
     BUCKET=svalbard-$experiment-$suffix; ROLE_NAME=svalbard-$experiment-$suffix
     ROLE_ARN=arn:aws:iam::$ACCOUNT:role/$ROLE_NAME
+    rm -f "$state"/started-* # of a run that was torn down while it waited
     # Written before anything exists, so teardown can remove a partial setup.
     printf 'BUCKET=%s\nROLE_NAME=%s\nROLE_ARN=%s\nACCOUNT=%s\nREGION=%s\n' \
       "$BUCKET" "$ROLE_NAME" "$ROLE_ARN" "$ACCOUNT" "$REGION" >"$state/state.env"
@@ -350,7 +353,10 @@ setup() {
   # us-east-1 takes no location constraint (unverified).
   if [ "$REGION" = us-east-1 ]; then admin s3api create-bucket --bucket "$BUCKET"
   else admin s3api create-bucket --bucket "$BUCKET" --create-bucket-configuration "LocationConstraint=$REGION"; fi || die "create-bucket failed"
-  admin s3api put-bucket-tagging --bucket "$BUCKET" --tagging "TagSet=[{Key=svalbard-experiment,Value=$experiment}]" || die "tagging failed"
+  admin s3api put-bucket-tagging --bucket "$BUCKET" --tagging "TagSet=[{Key=svalbard-experiment,Value=$experiment}]" || {
+    # Teardown leaves an untagged bucket alone, and this one is new and empty.
+    admin s3api delete-bucket --bucket "$BUCKET"; die "tagging failed"
+  }
   admin s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true || die "public access block failed"
   admin s3api put-bucket-encryption --bucket "$BUCKET" --server-side-encryption-configuration \
@@ -499,8 +505,8 @@ restore() { # repository plain|one|all
   say "before:"; cold "$1"
   # Kept until the restore succeeds, so a rerun after the sign-on expired still
   # counts from the first request, and does not stop the wait on purpose again.
-  local started="$state/started-$1-$mode"
-  if [ -s "$started" ]; then interrupt=false; else date +%s >"$started"; fi
+  local started="$state/started-$1-$mode" new=false
+  if [ -s "$started" ]; then interrupt=false; else new=true; date +%s >"$started"; fi
   start=$(cat "$started")
   case $mode in
     # Expected to fail or be stopped: what the user sees is the result.
@@ -526,7 +532,11 @@ restore() { # repository plain|one|all
   esac
   say "elapsed $(($(date +%s) - start)) s since the first request"
   say "after:"; cold "$1"
-  [ "$rc" = 0 ] || die "restore failed with exit $rc"
+  if [ "$rc" != 0 ]; then
+    # Nothing was requested yet, so the next try starts afresh.
+    $new && ! grep -q 'warming up' "$log" && rm -f "$started"
+    die "restore failed with exit $rc"
+  fi
   rm -f "$started"
 }
 
