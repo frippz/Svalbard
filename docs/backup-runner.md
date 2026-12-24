@@ -5,12 +5,12 @@ survives sleep and long waits, and when it calls a run a success.
 
 **Mostly a proposed design.** Built so far: the app
 [bundles restic](#the-bundled-restic), and `ResticRunner` starts one restic
-process with the environment in [Reaching restic](#credentials), except the
-feature flag of an archive restore, reads its output, reports its
+process with the environment in [Reaching restic](#credentials), reads its
+output, reports its
 [exit code](#a-backup-run) and cancels it. `OperationRunner` saves operations
-and runs them as [Shape](#shape) says, one restic process per repository at a
-time; it retries a failed run after 5, 15 and 60 minutes and then ends the
-operation failed, and shows a failed or incomplete one in the menu bar. A
+and runs them as [Shape](#shape) says; it retries a failed run after 5, 15 and
+60 minutes and then ends the operation failed, except an
+[archive restore](#restoring-from-glacier), and shows a failed or incomplete one in the menu bar. A
 backup's stays there until a later backup of its backup set finishes. It
 retries exit 11 like any failure. `BackupConfirmation` checks the repository ID
 before and after each backup, and the snapshot after it; the
@@ -27,7 +27,8 @@ watching for a destination to become reachable and notifying the user. It
 records when each backup ended, and keeps the Mac from idle sleep while a
 backup runs. The main window and the menu bar menu show each backup set's
 [progress](#backup-progress), and the main window can cancel a backup. The main window [lists snapshots](#listing-snapshots) and
-[restores](#restoring-files) from them, except from an archive class.
+[restores](#restoring-files) from them, also from
+[Glacier Deep Archive](#restoring-from-glacier).
 Everything else here is planned. The design
 assumes restic 0.20.0, the engine [ADR 0002](adr/0002-restic-engine.md) chose.
 The runner lives in the app itself, which `launchd` starts, as
@@ -61,9 +62,16 @@ process that a crashed Svalbard left running.
 One runner owns all operations. It runs one restic process per repository at a
 time, which removes three problems at once: a prune beside a backup fails
 ([locking](research/0001-backup-engine-evaluation/README.md#repository-locking-and-concurrent-access)),
-two backups compete, and nobody can tell whose lock is whose. The cost is that
-a backup set makes no backups while an archive restore from it waits; its
-plan's other backup sets are unaffected. See [Open questions](#open-questions).
+two backups compete, and nobody can tell whose lock is whose.
+
+**The one exception is a backup and an [archive
+restore](#restoring-from-glacier),** which run beside each other, since the
+restore can wait for days. Neither takes an exclusive lock
+([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/lock.go#L34-L44)).
+Everything else on the repository waits for the restore to end, such as a check,
+a removal of old snapshots or a second restore. What waits for it does not hold
+back later backups, unlike what waits for any other operation. An ordinary
+restore holds its backup set's backups back until it ends.
 
 ## The bundled restic
 
@@ -84,8 +92,9 @@ plan's other backup sets are unaffected. See [Open questions](#open-questions).
 Each backup set on S3 has a storage class, chosen before its repository is
 created and never changed, as [ADR 0003](adr/0003-backup-sets.md) decides.
 Svalbard offers Standard, Standard-IA, One Zone-IA and Glacier Instant
-Retrieval, which can all be read at once. The archive classes are
-[planned](#restoring-from-glacier).
+Retrieval, which can all be read at once, and Glacier Deep Archive, whose
+backed up data must be [retrieved](#restoring-from-glacier) first. Flexible
+Retrieval is not offered until a restore from it is tested.
 
 Every restic command on the backup set's repository gets the class as
 `-o s3.storage-class=<class>`, `init` included, since even a restore writes an
@@ -95,8 +104,9 @@ nothing. A backup set saved before classes existed is Standard, S3's
 [default](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html).
 A folder destination has no class and gets no option.
 
-For these classes restic puts metadata in the chosen class too, not only the
-backed up data
+In Glacier Deep Archive restic keeps metadata in Standard, so snapshots can be
+browsed at once. For the other classes it puts metadata in the chosen class too,
+not only the backed up data
 ([which objects](research/0002-glacier-restic/README.md#restics-cold-storage-support)).
 In Standard-IA, One Zone-IA and Glacier Instant Retrieval:
 
@@ -268,8 +278,8 @@ folder cancels its listing. The repository ID is not checked first yet.
 
 ## Restoring files
 
-A restore is an operation, so it survives quit and crash, and the backup set's
-backups wait until it ends. It holds the snapshot, the folder in it, the
+A restore is an operation, so it survives quit and crash. The backup set's
+backups wait until it ends, unless it is an [archive restore](#shape). It holds the snapshot, the folder in it, the
 selected items and the target.
 
 - **The target is a new folder** that Svalbard makes inside the one the user
@@ -303,14 +313,22 @@ A restore from Flexible Retrieval or Deep Archive first asks S3 to bring the
 packs back, which takes up to 12 hours from Deep Archive at the Standard tier
 and 48 at Bulk ([storage
 classes](research/0002-glacier-restic/README.md#what-each-storage-class-needs)).
-[ADR 0002](adr/0002-restic-engine.md) allows Deep Archive destinations. Svalbard
-does not offer Flexible Retrieval until a restore from it is tested, and a
+[ADR 0002](adr/0002-restic-engine.md) allows Deep Archive destinations, and
+restoring from them is built. Checked so far against a stand-in for S3 on the
+same Mac, not yet by a restore from S3 with the app. A
 restore from Deep Archive is tested again before Svalbard bundles a newer
 restic, because the feature it needs is Alpha.
 
 **Before it starts,** the user sees the size, the longest wait, the estimated
 retrieval and download cost, and chooses the tier. Nothing is requested before
-they accept.
+they accept. The size comes from the same restore with `--dry-run --no-lock`,
+which reads no backed up data (seen with restic 0.20.0; unverified as a
+guarantee). The estimate, in US dollars before tax, uses a price table built
+into Svalbard, whose source and date
+[`RetrievalPrices.swift`](../Sources/Svalbard/RetrievalPrices.swift) names. It
+assumes full packs of 16 MiB and leaves out AWS's free monthly download, and is
+an estimate because restic retrieves whole packs, which also hold other files. A
+region without prices gets no estimate.
 
 **The command** is an ordinary `restic restore` with the Alpha flag
 `RESTIC_FEATURES=s3-restore` and these options
@@ -323,6 +341,11 @@ they accept.
 | `s3.restore-days` | `7` | restic's default; leaves time for a slow download and reruns |
 | `s3.restore-timeout` | `24h` Standard, `72h` Bulk | restic's default of 24h is shorter than a Bulk retrieval |
 
+It runs without `--json`, with which restic leaves out that it waits
+([cmd_restore.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/cmd_restore.go#L188-L193)).
+Its text has progress only with `RESTIC_PROGRESS_FPS`
+([terminal.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/ui/progress/terminal.go#L13-L29)).
+
 **The target** is a new, empty folder, which Svalbard asks the user not to edit
 until the restore is done, because a later run overwrites changed files
 ([restore](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/050_restore.rst?plain=1#L126-L132)).
@@ -334,7 +357,8 @@ the run but not the retrieval, which carries on inside S3. restic's source notes
 that its timers pause during standby
 ([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/lock.go#L197-L199)), so the timeout counts
 roughly the hours awake. Svalbard keeps its own deadline by the clock: the
-tier's longest wait plus 24 hours. The first run to end in a failure after it
+tier's longest wait plus 24 hours, from when restic first said that it waits for
+packs, or until then from its first start. The first run to end in a failure after it
 stops the operation and asks the user. A deadline never stops a run, so packs
 that became ready while the Mac slept, and slow downloads, are still finished.
 
@@ -351,12 +375,27 @@ accepted:
 
 In #8 a one-file restore finished after 7 runs and 8.4 hours, with matching
 checksums (seen in #8). Reruns follow the retry delays above and then every
-hour. #8's script retried without a delay and used up its last 34 attempts in 12
+hour. A run that restic could not even start, such as when the Keychain is
+locked, has requested nothing; before the first start such runs get the ordinary
+retries. #8's script retried without a delay and used up its last 34 attempts in 12
 seconds once its login had expired (seen in #8).
+
+**Refused credentials** are retried too, since a corrected key in Settings
+finishes the restore, and shown at once with what to check. restic reported a
+refused key only as "Access Denied" (seen with restic 0.20.0 against the
+stand-in; unverified for S3), so Svalbard cannot tell an expired key from one
+that lacks a permission, and names both.
+
+**Cancelling** stops restic, not the retrievals already requested, which are
+still billed. Svalbard says so.
 
 **Progress.** restic prints only how many packs it waits for
 ([s3-restore](research/0002-glacier-restic/README.md#restics-cold-storage-support)).
-The first version shows that count, the start time and the latest expected end.
+Restores shows that count, the start time and the latest expected end, until the
+restored percentage first grows.
+Between runs it shows the same times and how many packs were not ready at the
+last wait, not how many still are:
+[restic does not say when they are ready](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/filerestorer.go#L209-L215).
 Polling S3 for each pack would need an S3 client of our own.
 
 ## Credentials
@@ -409,8 +448,8 @@ starts and passes them in the environment of that process alone:
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `RESTIC_PASSWORD`. Their bytes
 arrive [unchanged](#restoring-files), so a password with accented letters also
 opens the repository outside Svalbard. They never appear in arguments, the operation's file or the log. Besides them the
-environment holds only the repository's location, the feature flag an archive
-restore needs, `HOME`, for restic's
+environment holds only the repository's location, the feature flag and progress
+rate an [archive restore](#restoring-from-glacier) needs, `HOME`, for restic's
 [cache](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/cache/dir.go#L16-L25),
 and a fixed `PATH`, for the `ssh` that SFTP needs
 ([sftp.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/sftp/sftp.go#L66)),
@@ -505,11 +544,6 @@ they need a test before Svalbard supports them.
 
 - **[#27](https://github.com/frippz/Svalbard/issues/27):** how to estimate the
   monthly S3 cost that a budget limits.
-- **Backups during an archive restore:** one process per repository holds that
-  backup set's backups back for up to 48 hours. restic allows a backup beside a
-  restore, since neither takes an exclusive lock
-  ([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/lock.go#L34-L44)),
-  so the rule can be loosened for that pair if the wait proves a problem.
 - **Removal when the destination is full:** removal runs only after a complete
   backup, so a destination too full for a backup to finish never gets space
   freed. This needs its own ticket before removal is built.

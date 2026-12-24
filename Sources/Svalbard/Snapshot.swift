@@ -83,6 +83,7 @@ struct SnapshotReader: Sendable {
         case secrets(reason: String)
         case restic(ResticResult)
         case noList
+        case noSize
 
         var errorDescription: String? {
             switch self {
@@ -91,8 +92,11 @@ struct SnapshotReader: Sendable {
                 switch result.outcome {
                 case .noRepository: "The backup could not be found. Check that the destination is connected and holds this backup."
                 case .wrongPassword: "The encryption password does not open this backup. Check the encryption password."
+                case .failed where ResticOutcome(s3Error: result.errorText) == .s3Refused:
+                    "\(ResticOperation.s3Refused) No backup was changed. \(ResticOperation.s3RefusedAdvice) Then try again."
                 default: "\(ResticOperation.Failure(result).summary)\nNo backup was changed. Check the destination, then try again."
                 }
+            case .noSize: "restic did not say how large the files are. Nothing was restored or requested. Try again, or restart Svalbard."
             case .noList: "restic gave no list of snapshots that Svalbard understands. No backup was changed. Try again, or restart Svalbard."
             }
         }
@@ -118,6 +122,21 @@ struct SnapshotReader: Sendable {
         try await read("ls", ["--", snapshot.id, folder], in: backupSet, at: destination)
             .compactMap { if case .item(let item) = $0, item.path != folder { item } else { nil } }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// How many bytes restoring the items writes. A dry run reads no backed up
+    /// data, so S3 has nothing to bring back:
+    /// docs/backup-runner.md#restoring-from-glacier.
+    func size(of items: [String], in folder: String, of snapshot: Snapshot, in backupSet: BackupSet, at destination: Destination) async throws -> UInt64 {
+        // Refused here too, before the user has accepted anything.
+        try Restorer.checkCount(items, in: folder, of: snapshot, to: "")
+        // Nothing is written, but restic wants a folder. This one never
+        // exists, so no file can count as already restored.
+        let messages = try await read(
+            "restore", ["--dry-run", "--target", "/var/empty/svalbard"] + Restore.selection(items, in: folder, of: snapshot.id),
+            in: backupSet, at: destination)
+        for case .restoreStatus(let status) in messages.reversed() { return status.totalBytes ?? 0 }
+        throw Failure.noSize
     }
 
     private func read(_ name: String, _ arguments: [String], in backupSet: BackupSet, at destination: Destination) async throws -> [ResticMessage] {

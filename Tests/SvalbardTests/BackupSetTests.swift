@@ -184,6 +184,7 @@ struct BackupSetCreationTests {
     @Test(.timeLimit(.minutes(1)), arguments: [
         (S3StorageClass.standard, "STANDARD"), (.standardIA, "STANDARD_IA"),
         (.oneZoneIA, "ONEZONE_IA"), (.glacierInstantRetrieval, "GLACIER_IR"),
+        (.glacierDeepArchive, "DEEP_ARCHIVE"),
     ])
     func initGivesAnS3DestinationsRegionAndTheClassThatIsSaved(_ storageClass: S3StorageClass, _ name: String) async throws {
         try await withFolder { folder in

@@ -25,10 +25,13 @@ struct RestoreCommandTests {
             // Not started, so the operation stays as it was added.
             let runner = setup.runner()
             try await Restorer(operations: runner, sets: setup.sets).restore(
-                [item], in: "/x", of: Snapshot(id: "abc", time: .now, paths: ["/x"]), from: set, plan: "Plan", at: s3, to: setup.chosen)
-            let command = try #require(await runner.all().first?.command)
-            #expect(command.name == "restore")
-            #expect(command.arguments.starts(with: ["-o", "s3.region=eu-north-1", "-o", "s3.storage-class=\(storageClass.rawValue)", "--verify"]))
+                [item], in: "/x", of: Snapshot(id: "abc", time: .now, paths: ["/x"]), from: set, plan: "Plan", at: s3, to: setup.chosen, tier: .standard)
+            let operation = try #require(await runner.all().first)
+            #expect(operation.command.name == "restore")
+            #expect(operation.command.arguments.starts(with: ["-o", "s3.region=eu-north-1", "-o", "s3.storage-class=\(storageClass.rawValue)", storageClass.needsRetrieval ? "-o" : "--verify"]))
+            // Any other class ignores the tier.
+            #expect(operation.command.retrieves == storageClass.needsRetrieval)
+            #expect(operation.isArchiveRestore == storageClass.needsRetrieval)
         }
     }
 

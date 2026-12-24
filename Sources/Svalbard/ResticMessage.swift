@@ -21,11 +21,17 @@ enum ResticMessage: Equatable, Sendable {
     /// One line of `ls`. The folder itself comes first, then what is in it.
     case item(SnapshotItem)
     case restoreStatus(RestoreStatus)
+    /// An archive restore waits for S3 to bring this many packs back.
+    case retrieving(packs: Int)
 
     /// `nil` for anything else. `check` has a `summary` and an `error` with other
     /// fields, so a backup's messages are read for a backup only:
     /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/075_scripting.rst?plain=1#L387-L415
     init?(line: Data, from command: ResticCommand) {
+        if command.retrieves {
+            self.init(archiveRestoreLine: String(decoding: line, as: UTF8.self))
+            return
+        }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         func decode<T: Decodable>(_ type: T.Type) -> T? { try? decoder.decode(type, from: line) }
@@ -66,6 +72,25 @@ enum ResticMessage: Equatable, Sendable {
         }
     }
 
+    /// An archive restore prints text, since with `--json` restic leaves out
+    /// that it waits:
+    /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/cmd/restic/cmd_restore.go#L188-L193
+    /// The lines (seen with restic 0.20.0; unverified as a guarantee):
+    /// `Info: warming up 6 packs from cold storage, this may take a while...`
+    /// `[1:01] 97.74%  2 files/dirs 83.894 MiB, total 4 files/dirs 85.831 MiB`
+    /// `verifying files in /folder`
+    private init?(archiveRestoreLine line: String) {
+        if let packs = line.wholeMatch(of: #/Info: warming up ([0-9]+) packs .*/#).flatMap({ Int($0.1) }) {
+            self = .retrieving(packs: packs)
+        } else if let percent = line.prefixMatch(of: #/\[[0-9:]+\] +([0-9.]+)%/#).flatMap({ Double($0.1) }) {
+            self = .restoreStatus(RestoreStatus(percentDone: percent / 100))
+        } else if line.hasPrefix("verifying files in ") {
+            self = .restoreStatus(RestoreStatus(percentDone: 1))
+        } else {
+            return nil
+        }
+    }
+
     private struct Kind: Decodable { var messageType: String }
     private struct ExitError: Decodable { var code: Int32; var message: String }
     private struct Initialized: Decodable { var id: String }
@@ -95,10 +120,14 @@ struct RestoreStatus: Decodable, Equatable, Sendable {
     var filesRestored: UInt64?
     var totalBytes: UInt64?
     var bytesRestored: UInt64?
+    /// All that an archive restore says, and only read from its text.
+    var percentDone: Double?
+
+    private enum CodingKeys: CodingKey { case totalFiles, filesRestored, totalBytes, bytesRestored }
 
     /// `nil` until restic knows the size.
     var fraction: Double? {
-        guard let totalBytes, totalBytes > 0 else { return nil }
+        guard let totalBytes, totalBytes > 0 else { return percentDone }
         return min(Double(bytesRestored ?? 0) / Double(totalBytes), 1)
     }
 }
