@@ -67,6 +67,11 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
+    /// Whether S3 must bring the backup set's data back before a restore.
+    func needsRetrieval(_ backupSet: BackupSet) -> Bool {
+        storageClass(backupSet.storageClass)?.needsRetrieval ?? false
+    }
+
     /// S3's naming rules for a general purpose bucket, which matter since
     /// restic creates a missing one:
     /// https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html

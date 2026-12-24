@@ -128,12 +128,12 @@ final class BackupLibrary {
 
     /// Starts restoring the items into a new folder in `parent`. Returns
     /// whether it was started.
-    func restore(_ items: [SnapshotItem], in folder: String, of snapshot: Snapshot, from backupSet: BackupSet, to parent: URL) async -> Bool {
+    func restore(_ items: [SnapshotItem], in folder: String, of snapshot: Snapshot, from backupSet: BackupSet, to parent: URL, tier: RetrievalTier?) async -> Bool {
         do {
             guard let operations, let destination = destination(backupSet.destinationID) else { throw BackupScheduler.Failure.noDestination }
             try await Restorer(operations: operations, sets: sets.store).restore(
                 items, in: folder, of: snapshot, from: backupSet,
-                plan: plan(backupSet.planID)?.name ?? "", at: destination, to: parent)
+                plan: plan(backupSet.planID)?.name ?? "", at: destination, to: parent, tier: tier)
         } catch {
             restoreNotStarted(error)
             return false

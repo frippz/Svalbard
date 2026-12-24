@@ -9,6 +9,9 @@ struct ResticCommand: Codable, Equatable, Sendable {
 
     var isBackup: Bool { name == "backup" }
 
+    /// Whether it asks S3 to bring archived data back: `RetrievalTier`.
+    var retrieves: Bool { arguments.contains("s3.enable-restore=true") }
+
     /// `cat` spreads one JSON object over several lines, also with `--json`
     /// (seen with restic 0.20.0; unverified as a guarantee).
     var printsOneObject: Bool { name == "cat" }
@@ -61,6 +64,10 @@ enum ResticOutcome: Codable, Equatable, Sendable {
     case notConfirmed
     /// Saved by a Svalbard that did not yet save what to confirm.
     case nothingToConfirm
+    /// Why an archive restore failed, read from restic's text, which does not
+    /// say what to do.
+    case s3Refused
+    case cannotRetrieve
     case failed(Failure)
 
     enum Failure: Codable, Equatable, Sendable {
@@ -81,6 +88,24 @@ enum ResticOutcome: Codable, Equatable, Sendable {
         case (11, _): .locked
         case (12, _): .wrongPassword
         default: .failed(.exit(exitCode))
+        }
+    }
+
+    /// What the text of a failed archive restore means, or `nil`. Seen with
+    /// restic 0.20.0 against a stand-in for S3, and unverified as a guarantee:
+    /// "Access Denied" for any 403, since HEAD has no body that says more, and
+    /// "400 Bad Request", which is probably an expired session:
+    /// docs/research/0008-glacier-live-run/README.md#what-went-wrong-while-waiting.
+    /// The rest are S3's own messages:
+    /// https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html
+    init?(retrievalError text: String) {
+        func says(_ parts: String...) -> Bool { parts.contains { text.localizedCaseInsensitiveContains($0) } }
+        if says("feature flag") {
+            self = .cannotRetrieve
+        } else if says("Access Denied", "400 Bad Request", "Access Key Id", "signature we calculated", "token has expired", "token included in the request is") {
+            self = .s3Refused
+        } else {
+            return nil
         }
     }
 }
@@ -138,8 +163,8 @@ struct ResticRunner: Sendable {
         let process: ChildProcess
         do {
             process = try ChildProcess(
-                executable: executable, arguments: [command.name, "--json"] + command.arguments,
-                environment: environment(for: repository), stdout: stdout, stderr: stderr)
+                executable: executable, arguments: [command.name] + (command.retrieves ? [] : ["--json"]) + command.arguments,
+                environment: environment(for: repository, command), stdout: stdout, stderr: stderr)
         } catch {
             return ResticResult(outcome: .failed(.notStarted(reason: error.localizedDescription)))
         }
@@ -207,7 +232,7 @@ struct ResticRunner: Sendable {
         let (errors, errorText) = await readingErrors.value
         giveUp.cancel()
 
-        let outcome: ResticOutcome = if Task.isCancelled {
+        var outcome: ResticOutcome = if Task.isCancelled {
             .cancelled
         } else {
             switch end {
@@ -215,12 +240,15 @@ struct ResticRunner: Sendable {
             case .exit(let code): ResticOutcome(exitCode: code, of: command)
             }
         }
+        if command.retrieves, case .failed(.exit) = outcome {
+            outcome = ResticOutcome(retrievalError: errorText) ?? outcome
+        }
         return ResticResult(outcome: outcome, summary: summary, errors: errors, errorText: errorText)
     }
 
-    /// All that restic gets, until an archive restore needs a feature flag, so nothing in Svalbard's own environment can
+    /// All that restic gets, so nothing in Svalbard's own environment can
     /// change a run: docs/backup-runner.md#credentials.
-    private func environment(for repository: ResticRepository) -> [String: String] {
+    private func environment(for repository: ResticRepository, _ command: ResticCommand) -> [String: String] {
         var environment = [
             "RESTIC_REPOSITORY": repository.location,
             "RESTIC_PASSWORD": repository.password,
@@ -230,6 +258,12 @@ struct ResticRunner: Sendable {
         if let key = repository.s3AccessKey {
             environment["AWS_ACCESS_KEY_ID"] = key.id
             environment["AWS_SECRET_ACCESS_KEY"] = key.secret
+        }
+        if command.retrieves {
+            environment["RESTIC_FEATURES"] = "s3-restore"
+            // Otherwise its text has no progress outside a terminal:
+            // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/ui/progress/terminal.go#L13-L29
+            environment["RESTIC_PROGRESS_FPS"] = "1"
         }
         return environment
     }

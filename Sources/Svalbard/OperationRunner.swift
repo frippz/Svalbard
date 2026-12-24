@@ -4,7 +4,8 @@ import Synchronization
 
 /// Owns every operation, and finishes each by starting its next run after a
 /// quit, crash, relaunch or failure: docs/backup-runner.md#shape. One restic
-/// process at a time for each repository.
+/// process at a time for each repository, except a backup beside an archive
+/// restore: `ResticOperation.mayRun(beside:)`.
 actor OperationRunner {
     /// Reads a repository's secrets for one run.
     typealias Repositories = @Sendable (_ location: String) async throws -> ResticRepository
@@ -134,25 +135,31 @@ actor OperationRunner {
     func restores() -> [RestoreProgress] {
         all().reversed().compactMap { operation in
             guard operation.restore != nil else { return nil }
+            let reading = progress.restores.withLock { $0[operation.id] }
             return RestoreProgress(
                 operation: operation, isRunning: runs[operation.id] != nil,
-                status: progress.restores.withLock { $0[operation.id] })
+                status: reading?.status, packsAwaited: reading?.packsAwaited)
         }
     }
 
     /// Starts each repository's earliest saved operation when it is due and
     /// no run of that repository is going, and sets a timer for the next one.
+    /// A backup and an archive restore do not wait for each other.
     /// Also called on wake, and after every operation that is added or ends,
     /// so `onChange` is called here.
     func startDue() {
         guard launched, !quitting else { return }
         let date = now()
-        var taken = Set(runs.keys.compactMap { operations[$0]?.repository })
-        for operation in waiting where !taken.contains(operation.repository) {
+        var ahead = runs.keys.compactMap { operations[$0] }
+        for operation in waiting {
+            let blocking = ahead.filter { !operation.mayRun(beside: $0) }
+            // What waits for an archive restore, such as removing snapshots,
+            // does so for up to days, and must not hold back backups too.
+            if blocking.contains(where: \.isArchiveRestore) { continue }
             // Later operations wait their turn, also while this one waits to
             // be retried.
-            taken.insert(operation.repository)
-            if operation.nextRun ?? .distantPast <= date {
+            ahead.append(operation)
+            if blocking.isEmpty, operation.nextRun ?? .distantPast <= date {
                 runs[operation.id] = Task { await self.run(operation.id) }
             }
         }
@@ -212,12 +219,9 @@ actor OperationRunner {
     private func run(_ id: ResticOperation.ID) async {
         guard let operation = operations[id] else { return }
         // While data moves: docs/backup-runner.md#sleep-wake-and-quit.
-        let release = if operation.restore != nil {
-            keepAwake.hold("Restoring files")
-        } else {
-            operation.command.isBackup ? keepAwake.hold("Backing up") : nil
-        }
-        defer { release?() }
+        let awake = Awake(keepAwake, operation.restore != nil ? "Restoring files" : operation.command.isBackup ? "Backing up" : nil)
+        awake.hold(true)
+        defer { awake.hold(false) }
         var result: ResticResult
         // Before the secrets, since a retry cannot help it.
         if operation.command.isBackup, operation.confirmation == nil {
@@ -233,7 +237,7 @@ actor OperationRunner {
             } else if let confirmation = operation.confirmation {
                 result = await backUp(operation, confirmedBy: confirmation, in: repository)
             } else {
-                result = await runRestic(operation.command, for: id, in: repository)
+                result = await runRestic(operation.command, for: id, in: repository, awake)
             }
         } catch {
             // The error itself could carry a secret, as Keychain errors can.
@@ -262,13 +266,17 @@ actor OperationRunner {
         return await confirmation.confirm(result, check)
     }
 
-    private func runRestic(_ command: ResticCommand, for id: ResticOperation.ID, in repository: ResticRepository) async -> ResticResult {
+    private func runRestic(_ command: ResticCommand, for id: ResticOperation.ID, in repository: ResticRepository, _ awake: Awake? = nil) async -> ResticResult {
         await restic.run(command, in: repository, onMessage: { [progress, now] message in
             switch message {
             case .status(let status):
                 progress.backups.withLock { $0[id, default: BackupReading()].add(status, at: now()) }
-            case .restoreStatus(let status):
-                progress.restores.withLock { $0[id] = status }
+            case .restoreStatus, .retrieving:
+                let waits = progress.restores.withLock {
+                    $0[id, default: RestoreReading()].add(message)
+                    return $0[id]?.packsAwaited != nil
+                }
+                awake?.hold(!waits)
             default: break
             }
         }, onStart: { process in
@@ -279,6 +287,9 @@ actor OperationRunner {
     private func started(_ id: ResticOperation.ID, _ process: ResticProcess) {
         guard var operation = operations[id] else { return }
         operation.currentRun = process
+        if operation.isArchiveRestore, operation.restore?.retrieval?.startedAt == nil {
+            operation.restore?.retrieval?.startedAt = now()
+        }
         operations[id] = operation
         save(operation)
     }
@@ -301,7 +312,7 @@ actor OperationRunner {
             return
         }
         switch ResticOperation.next(after: result.outcome, failedRuns: operation.failedRuns,
-                              cancelRequested: operation.cancelRequested, now: now()) {
+                              deadline: operation.restore?.retrieval?.deadline, cancelRequested: operation.cancelRequested, now: now()) {
         case .end(let state):
             operation.state = state
             operation.nextRun = nil
@@ -414,7 +425,32 @@ actor OperationRunner {
 
     private final class Progress: Sendable {
         let backups = Mutex<[ResticOperation.ID: BackupReading]>([:])
-        let restores = Mutex<[ResticOperation.ID: RestoreStatus]>([:])
+        let restores = Mutex<[ResticOperation.ID: RestoreReading]>([:])
+    }
+
+    /// Holds the Mac awake for a run, except while it only waits. Called
+    /// outside the actor, as restic prints.
+    private final class Awake: Sendable {
+        private let keepAwake: KeepAwake
+        private let reason: String?
+        private let release = Mutex<(@Sendable () -> Void)?>(nil)
+
+        init(_ keepAwake: KeepAwake, _ reason: String?) {
+            self.keepAwake = keepAwake
+            self.reason = reason
+        }
+
+        func hold(_ hold: Bool) {
+            guard let reason else { return }
+            release.withLock { release in
+                if hold {
+                    if release == nil { release = keepAwake.hold(reason) }
+                } else {
+                    release?()
+                    release = nil
+                }
+            }
+        }
     }
 
     private static let logger = Logger(subsystem: "se.frodlund.Svalbard", category: "operations")
@@ -426,8 +462,38 @@ struct RestoreProgress: Sendable, Identifiable {
     var isRunning: Bool
     /// `nil` until restic reports it.
     var status: RestoreStatus?
+    /// How many packs S3 is bringing back, while the restore only waits.
+    var packsAwaited: Int?
 
     var id: ResticOperation.ID { operation.id }
+}
+
+/// What a running restore said last.
+struct RestoreReading: Sendable {
+    private(set) var status: RestoreStatus?
+    /// `nil` unless it only waits. restic does not say when the wait is over,
+    /// so it is once the first data has come.
+    private(set) var packsAwaited: Int?
+    /// How far the restore was when the wait began, as a later run finds some
+    /// files already there.
+    private var fractionAtWait: Double?
+
+    mutating func add(_ message: ResticMessage) {
+        switch message {
+        case .retrieving(let packs):
+            packsAwaited = packs
+            fractionAtWait = nil
+        case .restoreStatus(let status):
+            self.status = status
+            guard packsAwaited != nil else { return }
+            if let fractionAtWait {
+                if status.fraction != fractionAtWait { packsAwaited = nil }
+            } else {
+                fractionAtWait = status.fraction
+            }
+        default: break
+        }
+    }
 }
 
 /// Keeps the Mac from idle sleep until the returned closure is called.

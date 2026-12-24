@@ -44,7 +44,8 @@ private struct RestoreRow: View {
                     Text((restore.folder as NSString).abbreviatingWithTildeInPath)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
-                    if progress.isRunning {
+                    // A bar that never moves for hours says nothing.
+                    if progress.isRunning, progress.packsAwaited == nil {
                         ProgressView(value: progress.status?.fraction).accessibilityLabel("Restore progress")
                     }
                     Text(progress.stateText).textSelection(.enabled)
@@ -76,7 +77,9 @@ private struct RestoreRow: View {
 }
 
 extension Restore {
-    var title: String {
+    var title: String { Self.title(items) }
+
+    static func title(_ items: [String]) -> String {
         guard let first = items.first else { return "Nothing" }
         return items.count == 1 ? first : "\(first) and \(items.count - 1) more"
     }
@@ -96,12 +99,21 @@ extension RestoreProgress {
     var stateText: String {
         switch operation.state {
         case .finished: return "Restored, and checked against the backup"
-        case .cancelled: return "Cancelled. Files restored before that are still in the folder."
+        case .cancelled:
+            return "Cancelled. Files restored before that are still in the folder."
+                + (retrieval?.startedAt == nil ? "" : " Retrievals already requested from Amazon S3 are still billed.")
         case .failed, .incomplete:
             return operation.problem.map { "\($0.title). \($0.detail)" } ?? "Failed"
         case .pending:
             if operation.cancelRequested { return "Cancelling…" }
             if isRunning {
+                if let packsAwaited {
+                    return "Waiting for Amazon S3 to bring back \(packsAwaited) \(packsAwaited == 1 ? "pack" : "packs") from the archive.\(wait)\nThe Mac may sleep meanwhile."
+                }
+                // Text, unlike an ordinary restore's messages, has no bytes.
+                if retrieval != nil, let fraction = status?.fraction {
+                    return fraction == 1 ? "Checking the restored files…" : "Restoring: \(fraction.formatted(.percent.precision(.fractionLength(0))))"
+                }
                 guard let status, let total = status.totalBytes, total > 0 else { return "Restoring…" }
                 func size(_ bytes: UInt64) -> String { Int64(clamping: bytes).formatted(.byteCount(style: .file)) }
                 // All bytes are written before they are read again:
@@ -110,9 +122,22 @@ extension RestoreProgress {
                 return "Restoring: \(size(status.bytesRestored ?? 0)) of \(size(total))"
             }
             if let error = operation.lastError, let next = operation.nextRun {
+                if retrieval?.startedAt != nil {
+                    let advice = error.outcome == .s3Refused ? "\n\(ResticOperation.s3RefusedAdvice)" : ""
+                    return "The last try failed, and Svalbard tries again at \(next.formatted(date: .omitted, time: .shortened)). The backup was not changed, and Amazon S3 goes on with what was requested.\(wait)\n\(error.summary)\(advice)"
+                }
                 return "Failed, and tried again at \(next.formatted(date: .omitted, time: .shortened)). The backup was not changed.\n\(error.summary)"
             }
             return "Waiting for this backup set’s earlier work to end"
         }
+    }
+
+    private var retrieval: Restore.Retrieval? { operation.restore?.retrieval }
+
+    /// When an archive restore began, and when S3 should be done.
+    private var wait: String {
+        guard let started = retrieval?.startedAt, let end = retrieval?.latestExpectedEnd else { return "" }
+        func text(_ date: Date) -> String { date.formatted(date: .abbreviated, time: .shortened) }
+        return " Started \(text(started)), expected by \(text(end)) at the latest."
     }
 }

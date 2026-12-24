@@ -63,6 +63,23 @@ struct ResticOperation: Codable, Equatable, Sendable, Identifiable {
 }
 
 extension ResticOperation {
+    /// Waits for hours while S3 brings its packs back, and is the only
+    /// operation that another may run beside: see `mayRun(beside:)`.
+    var isArchiveRestore: Bool { restore?.retrieval != nil }
+
+    /// Whether both may have a restic process on one repository at a time:
+    /// only a backup and an archive restore, since neither takes an exclusive
+    /// lock: docs/backup-runner.md#shape.
+    func mayRun(beside other: ResticOperation) -> Bool {
+        repository != other.repository
+            || command.isBackup && other.isArchiveRestore
+            || isArchiveRestore && other.command.isBackup
+    }
+
+    /// Restoring is a permission of its own:
+    /// https://docs.aws.amazon.com/AmazonS3/latest/API/API_RestoreObject.html
+    static let s3RefusedAdvice = "Check the S3 access key in Settings, and that AWS allows it to read and restore objects in the bucket (s3:GetObject and s3:RestoreObject)."
+
     static let retryDelays: [TimeInterval] = [5 * 60, 15 * 60, 60 * 60]
 
     enum Next: Equatable {
@@ -74,17 +91,20 @@ extension ResticOperation {
     /// retried like any failure until it can be cleared (#86). After the last
     /// retry a backup waits for its next scheduled time: `BackupScheduler`.
     ///
-    /// - Parameter failedRuns: those before this one.
-    static func next(after outcome: ResticOutcome, failedRuns: Int, cancelRequested: Bool, now: Date) -> Next {
+    /// - Parameters:
+    ///   - failedRuns: those before this one.
+    ///   - deadline: an archive restore's, until which it is retried, every
+    ///     hour in the end, however often it failed.
+    static func next(after outcome: ResticOutcome, failedRuns: Int, deadline: Date? = nil, cancelRequested: Bool, now: Date) -> Next {
         if cancelRequested { return .end(.cancelled) }
         switch outcome {
         case .finished: return .end(.finished)
         case .someFilesUnreadable: return .end(.incomplete)
         // Another run cannot fix these.
-        case .noRepository, .wrongPassword, .restoreFolderMissing, .notRestored, .otherRepository, .nothingToConfirm: return .end(.failed)
-        case .someSnapshotsNotRemoved, .locked, .cancelled, .notConfirmed, .failed:
-            guard failedRuns < retryDelays.count else { return .end(.failed) }
-            return .retry(at: now.addingTimeInterval(retryDelays[failedRuns]))
+        case .noRepository, .wrongPassword, .restoreFolderMissing, .notRestored, .otherRepository, .nothingToConfirm, .cannotRetrieve: return .end(.failed)
+        case .someSnapshotsNotRemoved, .locked, .cancelled, .notConfirmed, .s3Refused, .failed:
+            guard deadline.map({ now < $0 }) ?? (failedRuns < retryDelays.count) else { return .end(.failed) }
+            return .retry(at: now.addingTimeInterval(retryDelays[min(failedRuns, retryDelays.count - 1)]))
         }
     }
 
@@ -113,8 +133,12 @@ extension ResticOperation {
         case .nothingToConfirm: "Back up again."
         case .restoreFolderMissing: "Restore the files again to another folder."
         case .notRestored: "Browse the snapshot and restore them again."
+        case .s3Refused: "\(Self.s3RefusedAdvice) Then restore the files again. Retrievals already requested are still billed."
+        case .cannotRetrieve: "Install the latest Svalbard, then restore the files again."
         case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings and the encryption password."
-        default: "Svalbard tried \(failedRuns) times. Check the destination, then \(command.name == "restore" ? "restore the files" : "try") again."
+        default: restore?.retrieval?.deadline != nil
+            ? "Svalbard kept trying until a day after the longest wait. Check the network and the S3 access key, then restore the files again. Retrievals already requested are still billed."
+            : "Svalbard tried \(failedRuns) times. Check the destination, then \(command.name == "restore" ? "restore the files" : "try") again."
         }
         return MenuBarStatus.Problem(
             title: state == .incomplete ? "\(what) Incomplete" : "\(what) Failed",
@@ -141,6 +165,8 @@ extension ResticOperation.Failure {
         case .restoreFolderMissing: text = ["The folder to restore into no longer exists."]
         case .otherRepository: text = ["The destination holds another repository than this backup's."]
         case .nothingToConfirm: text = ["An earlier version of Svalbard saved this backup, so it can't be confirmed."]
+        case .s3Refused: text = ["Amazon S3 refused the access key, or the key has expired."]
+        case .cannotRetrieve: text = ["This Svalbard can't ask Amazon S3 to bring archived files back."]
         default: break
         }
         let files = unreadable.map { "\($0.item): \($0.message)" }.map(Self.short)

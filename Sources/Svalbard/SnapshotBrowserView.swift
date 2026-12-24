@@ -15,6 +15,7 @@ struct SnapshotBrowserView: View {
             SnapshotBrowserContent(
                 library: library, backupSet: backupSet,
                 title: library.plan(backupSet.planID)?.name ?? "Snapshots", subtitle: destination.name,
+                destination: destination,
                 browser: SnapshotBrowser(backupSet: backupSet, destination: destination, reader: library.snapshotReader),
                 showRestores: showRestores)
         } else {
@@ -28,11 +29,14 @@ private struct SnapshotBrowserContent: View {
     let backupSet: BackupSet
     let title: String
     let subtitle: String
+    let destination: Destination
     /// The first one stays while the view is shown.
     @State var browser: SnapshotBrowser
     let showRestores: () -> Void
     @State private var isChoosingFolder = false
     @State private var isStarting = false
+    /// Shown before a restore from an archive class.
+    @State private var offer: ArchiveRestoreOffer?
 
     var body: some View {
         content
@@ -42,12 +46,17 @@ private struct SnapshotBrowserContent: View {
             .task(id: browser.place) { await browser.loadItems() }
             .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
                 switch result {
-                case .success(let folder): restore(to: folder)
+                case .success(let folder): choose(folder)
                 case .failure(let error): library.restoreNotStarted(error)
                 }
             }
             .fileDialogMessage("Svalbard makes a new folder here for the restored files. Your existing files are not changed.")
-            .fileDialogConfirmationLabel("Restore Here")
+            .fileDialogConfirmationLabel(needsRetrieval ? "Choose Folder" : "Restore Here")
+            .sheet(item: $offer) { offer in
+                ArchiveRestoreSheet(offer: offer) { tier in
+                    restore(offer.items, at: offer.place, to: offer.parent, tier: tier)
+                }
+            }
             .failureAlert(library, isActive: true)
     }
 
@@ -181,12 +190,22 @@ private struct SnapshotBrowserContent: View {
         }
     }
 
-    private func restore(to parent: URL) {
+    private var needsRetrieval: Bool { destination.needsRetrieval(backupSet) }
+
+    private func choose(_ parent: URL) {
         guard let place = browser.place else { return }
         let items = browser.selectedItems
+        if needsRetrieval {
+            offer = ArchiveRestoreOffer(items, at: place, to: parent, from: backupSet, at: destination, reader: library.snapshotReader)
+        } else {
+            restore(items, at: place, to: parent, tier: nil)
+        }
+    }
+
+    private func restore(_ items: [SnapshotItem], at place: SnapshotBrowser.Place, to parent: URL, tier: RetrievalTier?) {
         isStarting = true
         Task {
-            if await library.restore(items, in: place.folder, of: place.snapshot, from: backupSet, to: parent) { showRestores() }
+            if await library.restore(items, in: place.folder, of: place.snapshot, from: backupSet, to: parent, tier: tier) { showRestores() }
             isStarting = false
         }
     }

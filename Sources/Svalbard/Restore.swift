@@ -12,6 +12,20 @@ struct Restore: Codable, Equatable, Sendable {
     var items: [String]
     /// The new folder they are restored into.
     var folder: String
+    /// Only for a restore from an archive class.
+    var retrieval: Retrieval?
+
+    /// What the user accepted for a restore that S3 must bring back first.
+    struct Retrieval: Codable, Equatable, Sendable {
+        var tier: RetrievalTier
+        /// When restic first started, and so asked S3 for the packs.
+        var startedAt: Date?
+
+        var latestExpectedEnd: Date? { startedAt?.addingTimeInterval(TimeInterval(tier.longestWaitHours) * 3600) }
+        /// The first run to fail after it ends the restore:
+        /// docs/backup-runner.md#restoring-from-glacier.
+        var deadline: Date? { latestExpectedEnd?.addingTimeInterval(24 * 3600) }
+    }
 
     // These read the disk, which may be slow or gone, so never on an actor.
 
@@ -51,8 +65,11 @@ struct Restore: Codable, Equatable, Sendable {
     /// backup. A pattern that starts with a slash matches only at the top of
     /// the snapshot's folder.
     static func command(_ items: [String], in folder: String, of snapshot: String, to target: String, options: [String]) -> ResticCommand {
-        ResticCommand(name: "restore", arguments: options + ["--verify", "--target", target]
-            + items.flatMap { ["--include", "/" + ResticCommand.escapedPattern($0)] } + ["--", "\(snapshot):\(folder)"])
+        ResticCommand(name: "restore", arguments: options + ["--verify", "--target", target] + selection(items, in: folder, of: snapshot))
+    }
+
+    static func selection(_ items: [String], in folder: String, of snapshot: String) -> [String] {
+        items.flatMap { ["--include", "/" + ResticCommand.escapedPattern($0)] } + ["--", "\(snapshot):\(folder)"]
     }
 }
 
@@ -61,6 +78,7 @@ struct Restorer: Sendable {
     enum Failure: Error, LocalizedError {
         case noItems
         case tooManyItems
+        case noTier
         case inRepository
         case folderNotMade(reason: String)
         case notSaved(reason: String)
@@ -69,6 +87,7 @@ struct Restorer: Sendable {
             switch self {
             case .noItems: "Select the files or folders to restore."
             case .tooManyItems: "So many items cannot be restored one by one. Go to the enclosing folder and restore the whole folder, or select fewer."
+            case .noTier: "This backup is in an archive storage class. Choose how fast S3 brings the files back."
             case .inRepository: "This folder holds backups. Choose a folder outside them."
             case .folderNotMade(let reason): "Svalbard could not make a folder there: \(reason) Choose another folder."
             case .notSaved(let reason): "Svalbard could not save the restore to start it: \(reason) Check that Svalbard can write to its folder in Application Support, then try again."
@@ -81,15 +100,21 @@ struct Restorer: Sendable {
     /// Tests keep restic out of the user's own cache.
     var options: [String] = []
 
-    /// - Parameter parent: where the user chose to restore to.
+    /// - Parameters:
+    ///   - parent: where the user chose to restore to.
+    ///   - tier: what the user accepted, for a class that needs retrieval.
+    ///     Any other class ignores it.
     @discardableResult
     func restore(
         _ items: [SnapshotItem], in folder: String, of snapshot: Snapshot,
-        from backupSet: BackupSet, plan: String, at destination: Destination, to parent: URL
+        from backupSet: BackupSet, plan: String, at destination: Destination, to parent: URL, tier: RetrievalTier? = nil
     ) async throws -> ResticOperation.ID {
         do {
             guard !items.isEmpty else { throw Failure.noItems }
             guard !isInRepository(parent) else { throw Failure.inRepository }
+            let retrieves = destination.needsRetrieval(backupSet)
+            guard tier != nil || !retrieves else { throw Failure.noTier }
+            let tier = retrieves ? tier : nil
             let names = items.map(\.name)
             // macOS refuses to start a program whose arguments and
             // environment are over `ARG_MAX`: execve(2). It seems to count a
@@ -98,11 +123,11 @@ struct Restorer: Sendable {
                 .arguments.reduce(0) { $0 + $1.utf8.count + 1 + MemoryLayout<Int>.size }
             guard size < Int(ARG_MAX) / 2 else { throw Failure.tooManyItems }
             let target = try makeFolder(named: Self.folderName(plan: plan, time: snapshot.time), in: parent)
-            let command = Restore.command(names, in: folder, of: snapshot.id, to: target.path, options: destination.resticOptions(backupSet.storageClass) + options)
+            let command = Restore.command(names, in: folder, of: snapshot.id, to: target.path, options: destination.resticOptions(backupSet.storageClass) + (tier?.resticOptions ?? []) + options)
             do {
                 let id = try await operations.add(command, to: backupSet.repository, restore: Restore(
                     plan: plan, destination: destination.name, snapshot: snapshot.id, snapshotTime: snapshot.time,
-                    items: names, folder: target.path))
+                    items: names, folder: target.path, retrieval: tier.map { .init(tier: $0) }))
                 Self.logger.notice("Restore \(id, privacy: .public) of \(names.count, privacy: .public) items from snapshot \(snapshot.id, privacy: .public)")
                 return id
             } catch {
