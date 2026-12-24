@@ -15,6 +15,23 @@ struct RestoreCommandTests {
         ]))
     }
 
+    /// A restore writes too: docs/backup-runner.md#s3-storage-classes.
+    @Test(arguments: S3StorageClass.allCases)
+    func aRestoreFromS3GetsItsBackupSetsStorageClass(_ storageClass: S3StorageClass) async throws {
+        try await withSetup { setup in
+            let s3 = Destination(id: UUID(), name: "S3", kind: .s3(region: "eu-north-1", bucket: "bucket", path: ""))
+            let set = BackupSet(id: UUID(), planID: UUID(), destinationID: s3.id, repository: "s3:x/bucket/r", repositoryID: "abc", storageClass: storageClass)
+            let item = try JSONDecoder().decode(SnapshotItem.self, from: Data(#"{"name":"a","path":"/x/a","type":"file"}"#.utf8))
+            // Not started, so the operation stays as it was added.
+            let runner = setup.runner()
+            try await Restorer(operations: runner, sets: setup.sets).restore(
+                [item], in: "/x", of: Snapshot(id: "abc", time: .now, paths: ["/x"]), from: set, plan: "Plan", at: s3, to: setup.chosen)
+            let command = try #require(await runner.all().first?.command)
+            #expect(command.name == "restore")
+            #expect(command.arguments.starts(with: ["-o", "s3.region=eu-north-1", "-o", "s3.storage-class=\(storageClass.rawValue)", "--verify"]))
+        }
+    }
+
     @Test func theFolderIsNamedAfterThePlanWithoutAPath() {
         let name = Restorer.folderName(plan: "../My: files", time: .now)
         #expect(name.hasPrefix("-My- files restored from 20"))
@@ -37,7 +54,7 @@ private final class Setup: Sendable {
         self.folder = folder
         store = OperationStore(folder: folder.appending(path: "operations"))
         sets = BackupSetStore(folder: folder.appending(path: "sets"))
-        set = BackupSet(id: UUID(), planID: UUID(), destinationID: destination.id, repository: folder.path + "/repository", repositoryID: "abc")
+        set = BackupSet(id: UUID(), planID: UUID(), destinationID: destination.id, repository: folder.path + "/repository", repositoryID: "abc", storageClass: nil)
         try sets.save(set)
         for url in [source, chosen] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
     }

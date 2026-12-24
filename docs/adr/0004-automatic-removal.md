@@ -26,7 +26,10 @@ Every removal is logged.
   so a long break does not age out old backups. Arq uses
   [time windows](https://www.arqbackup.com/documentation/arq7/English.lproj/createBackupPlan.html),
   so imported rules keep a different set.
-- In the S3 Glacier storage classes, neither retention nor budget removes a
-  snapshot until its class's minimum has passed since its backup finished:
-  180 days in Deep Archive, 90 days in Instant and Flexible Retrieval. AWS
+- In a storage class with a
+  [minimum storage duration](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html),
+  neither retention nor budget removes a snapshot until that minimum has
+  passed since its backup finished: 180 days in Glacier Deep Archive, 90 days
+  in Glacier Instant and Flexible Retrieval, 30 days in Standard-IA and One
+  Zone-IA. AWS
   [bills that minimum anyway](../research/0002-glacier-restic/README.md#what-each-storage-class-needs).

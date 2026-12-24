@@ -13,6 +13,11 @@ struct BackupSet: Codable, Equatable, Sendable, Identifiable {
     /// The ID restic gave the repository, which tells it apart wherever it
     /// is reached: docs/backup-runner.md#a-backup-run.
     let repositoryID: String
+    /// Never changes, since restic would use another class only for what it
+    /// writes from then on: docs/adr/0003-backup-sets.md. `nil` for a folder
+    /// and in a file saved before classes existed; `Destination.storageClass`
+    /// says what that means.
+    let storageClass: S3StorageClass?
     /// `nil` in a file saved before schedules existed, which means manual.
     var schedule: BackupSchedule?
 }
@@ -99,19 +104,20 @@ struct BackupSets: Sendable {
     /// two backup sets share one.
     ///
     /// - Parameters:
+    ///   - storageClass: ignored for a folder.
     ///   - newPassword: only when no password is saved yet.
     ///   - id: the new backup set's ID; tests choose it to reach a repository
     ///     that already exists.
-    func create(plan: BackupPlan, destination: Destination, newPassword: NewPassword?, id: UUID = UUID()) async throws -> BackupSet {
+    func create(plan: BackupPlan, destination: Destination, storageClass: S3StorageClass?, newPassword: NewPassword?, id: UUID = UUID()) async throws -> BackupSet {
         do {
-            return try await makeBackupSet(plan: plan, destination: destination, newPassword: newPassword, id: id)
+            return try await makeBackupSet(plan: plan, destination: destination, storageClass: storageClass, newPassword: newPassword, id: id)
         } catch {
             Self.logger.error("Backup set of plan \(plan.id, privacy: .public) at destination \(destination.id, privacy: .public) not created: \(error.localizedDescription, privacy: .private)")
             throw error
         }
     }
 
-    private func makeBackupSet(plan: BackupPlan, destination: Destination, newPassword: NewPassword?, id: UUID) async throws -> BackupSet {
+    private func makeBackupSet(plan: BackupPlan, destination: Destination, storageClass: S3StorageClass?, newPassword: NewPassword?, id: UUID) async throws -> BackupSet {
         // Everything is checked before anything is saved or restic runs.
         guard !plan.folders.isEmpty else { throw BackupSetError.noFolders }
         if let problem = destination.problem { throw BackupSetError.destination(problem) }
@@ -141,7 +147,7 @@ struct BackupSets: Sendable {
         }
 
         let reportedID = Mutex<String?>(nil)
-        let result = await restic.run(Self.initCommand(at: destination), in: repository) { message in
+        let result = await restic.run(Self.initCommand(at: destination, storageClass: storageClass), in: repository) { message in
             if case .initialized(let repositoryID) = message { reportedID.withLock { $0 = repositoryID } }
         }
         guard result.outcome == .finished else {
@@ -153,7 +159,9 @@ struct BackupSets: Sendable {
             throw BackupSetError.notSaved(repository: location, reason: "restic did not report the repository's ID.")
         }
 
-        let backupSet = BackupSet(id: id, planID: plan.id, destinationID: destination.id, repository: location, repositoryID: repositoryID)
+        let backupSet = BackupSet(
+            id: id, planID: plan.id, destinationID: destination.id, repository: location, repositoryID: repositoryID,
+            storageClass: destination.storageClass(storageClass))
         do { try store.save(backupSet) } catch {
             throw BackupSetError.notSaved(repository: location, reason: error.localizedDescription)
         }
@@ -163,8 +171,8 @@ struct BackupSets: Sendable {
 
     /// A new repository has nothing to cache, so the user's own restic cache
     /// is left alone.
-    static func initCommand(at destination: Destination) -> ResticCommand {
-        ResticCommand(name: "init", arguments: ["--no-cache"] + destination.resticOptions)
+    static func initCommand(at destination: Destination, storageClass: S3StorageClass?) -> ResticCommand {
+        ResticCommand(name: "init", arguments: ["--no-cache"] + destination.resticOptions(storageClass))
     }
 
     /// restic's reason for a failed init, with a hint when S3 says the bucket

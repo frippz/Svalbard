@@ -315,7 +315,7 @@ struct BundledResticTests {
             for folder in top { chmod(folder.path, 0) }
             // Or the test's folder could not be removed.
             defer { for folder in top { chmod(folder.path, 0o700) } }
-            var command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")))
+            var command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")), storageClass: nil)
             command.arguments.insert("--no-cache", at: 0)
 
             let result = await runner.run(command, in: repository)

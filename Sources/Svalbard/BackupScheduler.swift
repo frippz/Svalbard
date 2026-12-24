@@ -233,8 +233,8 @@ actor BackupScheduler {
             }
             guard !plan.folders.isEmpty else { throw Failure.noFolders }
             do {
-                try await operations.add(Self.backupCommand(plan: plan, destination: destination), to: set.repository, backupSet: id,
-                    confirmation: BackupConfirmation(repositoryID: set.repositoryID, resticOptions: destination.resticOptions))
+                try await operations.add(Self.backupCommand(plan: plan, destination: destination, storageClass: set.storageClass), to: set.repository, backupSet: id,
+                    confirmation: BackupConfirmation(repositoryID: set.repositoryID, resticOptions: destination.resticOptions(set.storageClass)))
             } catch {
                 throw Failure.notSaved(reason: error.localizedDescription)
             }
@@ -254,7 +254,7 @@ actor BackupScheduler {
 
     /// The plan's folders as they are now, after `--`, so no folder can be
     /// read as an option.
-    static func backupCommand(plan: BackupPlan, destination: Destination) -> ResticCommand {
+    static func backupCommand(plan: BackupPlan, destination: Destination, storageClass: S3StorageClass?) -> ResticCommand {
         let excludes = plan.folders.flatMap { folder in
             leftOut.map { (folder == "/" ? "" : folder) + "/" + $0 }
                 // Leaving it out would also drop a folder of the plan in it,
@@ -263,7 +263,7 @@ actor BackupScheduler {
                 .filter { path in !plan.folders.contains { ($0 + "/").utf8.starts(with: (path + "/").utf8) } }
                 .flatMap { ["--exclude", ResticCommand.escapedPattern($0)] }
         }
-        return ResticCommand(name: "backup", arguments: destination.resticOptions + excludes + ["--"] + plan.folders)
+        return ResticCommand(name: "backup", arguments: destination.resticOptions(storageClass) + excludes + ["--"] + plan.folders)
     }
 
     /// The search index and Trash that macOS keeps at the top of a disk. It

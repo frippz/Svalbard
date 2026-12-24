@@ -10,7 +10,7 @@ struct BackupConfirmation: Codable, Equatable, Sendable {
 
     /// The one saved in the backup set when its repository was created.
     var repositoryID: String
-    /// What restic needs besides the location: `Destination.resticOptions`.
+    /// What restic needs besides the location: `Destination.resticOptions(_:)`.
     var resticOptions: [String]
 
     /// Finished only when the repository at the location is the expected one.

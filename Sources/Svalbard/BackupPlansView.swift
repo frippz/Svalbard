@@ -86,8 +86,8 @@ private struct PlanDetailView: View {
     let planID: UUID
     @State private var isEditing = false
     @State private var entry = PasswordEntry()
-    /// The destination waiting for the password sheet.
-    @State private var waiting: Destination?
+    /// The new backup set waiting for its sheet.
+    @State private var waiting: NewBackupSet?
     @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.general
     @Environment(\.openSettings) private var openSettings
 
@@ -146,12 +146,12 @@ private struct PlanDetailView: View {
         .sheet(isPresented: $isEditing) {
             PlanEditor(library: library, plan: plan, isNew: false)
         }
-        .sheet(item: $waiting, onDismiss: entry.clear) { destination in
-            PasswordSheet(entry: entry) {
+        .sheet(item: $waiting, onDismiss: entry.clear) { new in
+            NewBackupSetSheet(new: new, entry: entry) { storageClass in
                 // Taken before the sheet clears it.
-                let newPassword = entry.newPassword
+                let newPassword = new.needsPassword ? entry.newPassword : nil
                 waiting = nil
-                Task { await library.createBackupSet(plan: plan, destination: destination, newPassword: newPassword) }
+                Task { await library.createBackupSet(plan: plan, destination: new.destination, storageClass: storageClass, newPassword: newPassword) }
             }
         }
         // Cmd-Q closes the window under an open sheet; without this the
@@ -190,10 +190,13 @@ private struct PlanDetailView: View {
 
     private func add(_ plan: BackupPlan, at destination: Destination) {
         Task {
-            switch await library.needsPassword() {
-            case true?: waiting = destination
-            case false?: await library.createBackupSet(plan: plan, destination: destination, newPassword: nil)
-            case nil: break // The library shows the Keychain failure.
+            // Without an answer, the library shows the Keychain failure.
+            guard let needsPassword = await library.needsPassword() else { return }
+            let new = NewBackupSet(destination: destination, needsPassword: needsPassword)
+            if needsPassword || new.asksStorageClass {
+                waiting = new
+            } else {
+                await library.createBackupSet(plan: plan, destination: destination, storageClass: nil, newPassword: nil)
             }
         }
     }
@@ -209,6 +212,10 @@ private struct BackupSetSection: View {
             if let activity { BackupActivityRow(activity: activity) }
             LabeledContent("Repository") {
                 Text(backupSet.repository).textSelection(.enabled).truncationMode(.middle)
+            }
+            if let storageClass = library.destination(backupSet.destinationID)?.storageClass(backupSet.storageClass) {
+                LabeledContent("Storage Class", value: storageClass.name)
+                    .accessibilityIdentifier("storageClass")
             }
             Picker("Back Up", selection: choice) {
                 Text("Manually").tag(ScheduleChoice.manual)
@@ -383,30 +390,32 @@ private struct PlanEditor: View {
     }
 }
 
-/// Asks for the encryption password before the first repository is created:
-/// docs/backup-runner.md#credentials.
-private struct PasswordSheet: View {
+/// A backup set the user is adding, and what its sheet must ask.
+private struct NewBackupSet: Identifiable {
+    let destination: Destination
+    /// No encryption password is saved yet.
+    let needsPassword: Bool
+    var id: UUID { destination.id }
+
+    var asksStorageClass: Bool {
+        if case .s3 = destination.kind { true } else { false }
+    }
+}
+
+/// Asks for what the new backup set needs before its repository is created:
+/// the storage class on S3, and the encryption password before the first
+/// repository, docs/backup-runner.md#credentials.
+private struct NewBackupSetSheet: View {
+    let new: NewBackupSet
     @Bindable var entry: PasswordEntry
-    let create: () -> Void
+    let create: (S3StorageClass?) -> Void
+    @State private var storageClass = S3StorageClass.standard
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Form {
-            Section {
-                SecureField("Password", text: $entry.password)
-                SecureField("Repeat password", text: $entry.confirmation)
-                Toggle("I saved a copy somewhere other than this Mac", isOn: $entry.copySaved)
-            } header: {
-                Text("Encryption Password")
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let problem = entry.problem {
-                        ProblemText(problem)
-                    }
-                    Text("Every backup is encrypted with this password, and it cannot be changed. Without it, your backups cannot be read, even by Svalbard: keep a copy in a password manager or on paper, somewhere other than this Mac.")
-                        .foregroundStyle(.secondary)
-                }
-            }
+            if new.asksStorageClass { storageClassSection }
+            if new.needsPassword { passwordSection }
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -416,8 +425,50 @@ private struct PasswordSheet: View {
                 Button("Cancel") { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save Password and Create", action: create)
-                    .disabled(entry.newPassword == nil)
+                Button(new.needsPassword ? "Save Password and Create" : "Create") {
+                    create(new.asksStorageClass ? storageClass : nil)
+                }
+                .disabled(new.needsPassword && entry.newPassword == nil)
+            }
+        }
+    }
+
+    private var storageClassSection: some View {
+        Section {
+            Picker("Storage Class", selection: $storageClass) {
+                ForEach(S3StorageClass.allCases) { storageClass in
+                    VStack(alignment: .leading) {
+                        Text(storageClass.name)
+                        Text(storageClass.summary).font(.callout).foregroundStyle(.secondary)
+                    }
+                    .tag(storageClass)
+                }
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            .accessibilityIdentifier("storageClassChoice")
+        } header: {
+            Text("Storage Class")
+        } footer: {
+            Text("The storage class cannot be changed later. To use another one, add a second destination with the same bucket to the plan: that makes a new backup set and uploads everything again.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var passwordSection: some View {
+        Section {
+            SecureField("Password", text: $entry.password)
+            SecureField("Repeat password", text: $entry.confirmation)
+            Toggle("I saved a copy somewhere other than this Mac", isOn: $entry.copySaved)
+        } header: {
+            Text("Encryption Password")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if let problem = entry.problem {
+                    ProblemText(problem)
+                }
+                Text("Every backup is encrypted with this password, and it cannot be changed. Without it, your backups cannot be read, even by Svalbard: keep a copy in a password manager or on paper, somewhere other than this Mac.")
+                    .foregroundStyle(.secondary)
             }
         }
     }
