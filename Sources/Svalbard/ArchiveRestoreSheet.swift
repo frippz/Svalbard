@@ -50,7 +50,7 @@ final class ArchiveRestoreOffer: Identifiable {
         guard let region, RetrievalPrices.byRegion[region] != nil else {
             return "Svalbard does not know the prices of this region. Amazon still charges for the retrieval, its requests and the download."
         }
-        return "An estimate before tax, with Amazon’s prices from \(RetrievalPrices.published), for the retrieval, its requests and the download. Whole packs of about 16 MiB are retrieved, so the real amount can be higher."
+        return "An estimate in US dollars before tax, with Amazon’s prices from \(RetrievalPrices.published), for the retrieval, its requests and the download. Whole packs of about 16 MiB are retrieved, so the real amount can be higher."
     }
 }
 
@@ -69,7 +69,7 @@ struct ArchiveRestoreSheet: View {
                 } header: {
                     Text("Restore from Glacier Deep Archive")
                 } footer: {
-                    Text("Amazon S3 must bring these files back from the archive before Svalbard can restore them.")
+                    Text("Amazon S3 must bring these files back from the archive before Svalbard can restore them. The Mac may sleep meanwhile, and backups go on. Don’t change the files in the new folder until the restore is done.")
                 }
                 Section {
                     Picker("Speed", selection: $offer.tier) {
@@ -83,10 +83,6 @@ struct ArchiveRestoreSheet: View {
                     LabeledContent("Estimated cost", value: offer.costText ?? "--")
                 } footer: {
                     Text(offer.costNote)
-                }
-                Section {
-                } footer: {
-                    Text("The Mac may sleep while it waits, and Svalbard may be closed. Don’t change the files in the new folder until the restore is done.")
                 }
             }
             .formStyle(.grouped)
