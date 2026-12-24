@@ -71,7 +71,7 @@ From the repository root, with
 | 11 | `$S --apply verify core all`, when 9 ends | compares every file with its source by checksum, then `check --read-data` | minutes |
 | 12 | `$S --apply verify bulk all`, when 10 ends | as 11 | minutes |
 | 13 | `$S --apply teardown` | deletes every object, the bucket and the role, and checks that they are gone | under a minute |
-| 14 | `$S scrub` | replaces account, bucket, region, user and host names in the logs | instant |
+| 14 | `$S scrub` | replaces account, bucket, region, user, host and profile names in the logs | instant |
 
 - The second tab needs `S` and both `SVALBARD_` variables too.
 - **When the sign-on expires** during 9 or 10, the command stops and names the

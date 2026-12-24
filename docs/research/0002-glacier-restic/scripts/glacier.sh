@@ -29,7 +29,7 @@
 #
 # State (bucket and role names, the repository password) lives in
 # out/state/, results in out/results/; both are gitignored. It replaces the
-# bucket, account, region, user and host
+# bucket, account, region, user, host and AWS profile
 # names in the logs only when run as "glacier.sh scrub", after the last
 # command finishes: rewriting a log another tab still writes would cut it.
 set -uo pipefail
@@ -177,14 +177,13 @@ scrub() (
   . "$f"
   find "$results" -type f -name '*.log' -print0 | S_BUCKET=$BUCKET S_ACCOUNT=$ACCOUNT \
     S_REGION=$REGION S_HOME=$HOME S_HOST=$(hostname) S_SHORT=$(hostname -s) S_USER=$(id -un) \
-    S_PROFILE=${SVALBARD_AWS_PROFILE:-} \
     xargs -0 perl -pi -e '
       # An empty pattern would reuse the last match, so skip empty values.
       for my $v (["S_BUCKET", "<bucket>"], ["S_ACCOUNT", "<account>"], ["S_REGION", "<region>"],
-                 ["S_HOME", "<home>"], ["S_HOST", "<host>"], ["S_SHORT", "<host>"], ["S_USER", "<user>"],
-                 ["S_PROFILE", "<profile>"]) {
+                 ["S_HOME", "<home>"], ["S_HOST", "<host>"], ["S_SHORT", "<host>"], ["S_USER", "<user>"]) {
         my $s = $ENV{$v->[0]}; s/\Q$s\E/$v->[1]/g if length $s;
-      }'
+      }
+      s/--profile \S+/--profile <profile>/g;'
 )
 
 # --- state and credentials ----------------------------------------------
@@ -505,8 +504,8 @@ restore() { # repository plain|one|all
   say "before:"; cold "$1"
   # Kept until the restore succeeds, so a rerun after the sign-on expired still
   # counts from the first request, and does not stop the wait on purpose again.
-  local started="$state/started-$1-$mode" new=false
-  if [ -s "$started" ]; then interrupt=false; else new=true; date +%s >"$started"; fi
+  local started="$state/started-$1-$mode"
+  if [ -s "$started" ]; then interrupt=false; else date +%s >"$started"; fi
   start=$(cat "$started")
   case $mode in
     # Expected to fail or be stopped: what the user sees is the result.
@@ -531,10 +530,12 @@ restore() { # repository plain|one|all
       RESTIC_FEATURES=s3-restore until_done $opts restore "$snap" --target "$target"; rc=$? ;;
   esac
   say "elapsed $(($(date +%s) - start)) s since the first request"
-  say "after:"; cold "$1"
+  local after listed
+  after=$(cold "$1"); listed=$?
+  say "after:"; echo "$after"
   if [ "$rc" != 0 ]; then
-    # Nothing was requested yet, so the next try starts afresh.
-    $new && ! grep -q 'warming up' "$log" && rm -f "$started"
+    # Only when S3 shows no retrieval of any pack does the next try start afresh.
+    [ $listed = 0 ] && [ -n "$after" ] && ! grep -q -e ongoing-request -e HEAD-FAILED <<<"$after" && rm -f "$started"
     die "restore failed with exit $rc"
   fi
   rm -f "$started"
