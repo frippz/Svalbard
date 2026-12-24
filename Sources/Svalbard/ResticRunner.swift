@@ -110,7 +110,7 @@ enum ResticOutcome: Codable, Equatable, Sendable {
         let lines = text.split(separator: "\n")
         // Another reason, such as a full disk, must not be hidden. A file
         // that was refused is also reported as missing afterwards:
-        // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L467-L475
+        // https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/restorer.go#L467-L487
         let items = lines.filter { $0.hasPrefix("ignoring error for ") && !$0.hasSuffix("no such file or directory") }
         if lines.contains(where: { $0.wholeMatch(of: flag) != nil || $0.hasPrefix("unknown feature flag ") }) {
             self = .cannotRetrieve

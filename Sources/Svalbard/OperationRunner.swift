@@ -273,14 +273,13 @@ actor OperationRunner {
             case .status(let status):
                 progress.backups.withLock { $0[id, default: BackupReading()].add(status, at: now()) }
             case .restoreStatus, .retrieving:
-                let (before, after) = progress.restores.withLock { all in
-                    let before = all[id]?.packsAwaited
-                    all[id, default: RestoreReading()].add(message)
-                    return (before, all[id]?.packsAwaited)
+                let waits = progress.restores.withLock {
+                    $0[id, default: RestoreReading()].add(message)
+                    return $0[id]?.packsAwaited != nil
                 }
-                awake?.hold(after == nil)
+                awake?.hold(!waits)
                 // Saved at once, for after a crash too.
-                if before != after { Task { await self.saveRetrieval(id) } }
+                if case .retrieving = message { Task { await self.saveRetrieval(id) } }
             default: break
             }
         }, onStart: { process in
@@ -300,10 +299,9 @@ actor OperationRunner {
 
     /// Keeps what the run said about its retrieval, if anything.
     private func saveRetrieval(_ id: ResticOperation.ID) {
-        guard let reading = progress.restores.withLock({ $0[id] }), reading.hasRequested || reading.hasRestored,
-              var operation = operations[id], operation.isArchiveRestore else { return }
-        if reading.hasRequested, operation.restore?.retrieval?.requestedAt == nil { operation.restore?.retrieval?.requestedAt = now() }
-        operation.restore?.retrieval?.packsAwaited = reading.packsAwaited
+        guard let packs = progress.restores.withLock({ $0[id]?.packsNotReady }), var operation = operations[id] else { return }
+        if operation.restore?.retrieval?.requestedAt == nil { operation.restore?.retrieval?.requestedAt = now() }
+        operation.restore?.retrieval?.packsNotReady = packs
         operations[id] = operation
         save(operation)
     }
@@ -489,31 +487,29 @@ struct RestoreProgress: Sendable, Identifiable {
 /// What a running restore said last.
 struct RestoreReading: Sendable {
     private(set) var status: RestoreStatus?
-    private(set) var hasRequested = false
-    /// Whether data came, also in a run that found every pack ready and so
-    /// never said that it waits.
-    private(set) var hasRestored = false
+    /// As restic said when this run began to wait; `nil` if it did not. Kept
+    /// after the wait, unlike `packsAwaited`.
+    private(set) var packsNotReady: Int?
     /// `nil` unless it only waits. restic does not say when the wait is over,
     /// so it is once the first data has come:
     /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/filerestorer.go#L209-L215
     private(set) var packsAwaited: Int?
-    /// How far the restore was when the run or its wait began, as a later run
-    /// finds some files already there.
-    private var firstFraction: Double?
+    /// How far the restore was when the wait began, as a later run finds some
+    /// files already there.
+    private var fractionAtWait: Double?
 
     mutating func add(_ message: ResticMessage) {
         switch message {
         case .retrieving(let packs):
-            hasRequested = true
+            packsNotReady = packs
             packsAwaited = packs
-            hasRestored = false
-            firstFraction = nil
+            fractionAtWait = nil
         case .restoreStatus(let status):
             self.status = status
-            if firstFraction == nil {
-                firstFraction = status.fraction
-            } else if status.fraction != firstFraction {
-                hasRestored = true
+            guard packsAwaited != nil else { return }
+            if fractionAtWait == nil {
+                fractionAtWait = status.fraction
+            } else if status.fraction != fractionAtWait {
                 packsAwaited = nil
             }
         default: break

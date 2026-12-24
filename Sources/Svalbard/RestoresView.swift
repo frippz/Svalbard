@@ -124,7 +124,7 @@ extension RestoreProgress {
             if let error = operation.lastError, let next = operation.nextRun {
                 if retrieval?.startedAt != nil {
                     let advice = error.outcome == .s3Refused ? "\n\(ResticOperation.s3RefusedAdvice)" : ""
-                    return "The last try failed, and Svalbard tries again at \(next.formatted(date: .omitted, time: .shortened)). The backup was not changed.\(goesOn)\n\(error.summary)\(advice)"
+                    return "The last try failed, and Svalbard tries again at \(next.formatted(date: .omitted, time: .shortened)). The backup was not changed.\(lastWait)\n\(error.summary)\(advice)"
                 }
                 return "Failed, and tried again at \(next.formatted(date: .omitted, time: .shortened)). The backup was not changed.\n\(error.summary)"
             }
@@ -136,10 +136,11 @@ extension RestoreProgress {
 
     private static func packs(_ count: Int) -> String { "\(count) \(count == 1 ? "pack" : "packs")" }
 
-    /// S3 does not stop when a run does (seen in #8):
-    /// docs/research/0008-glacier-live-run/README.md#results
-    private var goesOn: String {
-        retrieval?.packsAwaited.map { " Meanwhile Amazon S3 goes on bringing back \(Self.packs($0)).\(wait)" } ?? ""
+    /// Only what is known between runs, so not whether S3 is done by now.
+    private var lastWait: String {
+        retrieval?.packsNotReady.map {
+            " The last time Svalbard had to wait for Amazon S3, \(Self.packs($0)) \($0 == 1 ? "was" : "were") not ready yet.\(wait)"
+        } ?? ""
     }
 
     /// When an archive restore began to wait, and when S3 should be done.

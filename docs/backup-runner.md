@@ -393,6 +393,8 @@ still billed. Svalbard says so.
 ([s3-restore](research/0002-glacier-restic/README.md#restics-cold-storage-support)).
 Restores shows that count, the start time and the latest expected end, until the
 restored percentage first grows.
+Between runs it says only how many packs were not ready at the last wait, since
+restic does not say when they are.
 Polling S3 for each pack would need an S3 client of our own.
 
 ## Credentials

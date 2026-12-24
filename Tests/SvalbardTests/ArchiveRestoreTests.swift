@@ -52,7 +52,7 @@ struct ArchiveRestoreMessageTests {
         for _ in 1...3 { reading.add(.restoreStatus(RestoreStatus(percentDone: 0.25))) }
         #expect(reading.packsAwaited == 6)
         reading.add(.restoreStatus(RestoreStatus(percentDone: 0.26)))
-        #expect(reading.packsAwaited == nil && reading.status?.fraction == 0.26 && reading.hasRestored)
+        #expect(reading.packsAwaited == nil && reading.status?.fraction == 0.26 && reading.packsNotReady == 6)
     }
 
     @Test(arguments: [
@@ -277,7 +277,7 @@ struct ArchiveRestoreRunTests {
             func progress() async -> RestoreProgress? { await runner.restores().first { $0.id == id } }
             try await setup.until { await progress()?.packsAwaited == 6 && setup.awake.isEmpty }
             // Saved, for after a crash too.
-            try await setup.until { setup.store.loadAll().items.first?.restore?.retrieval?.packsAwaited == 6 }
+            try await setup.until { setup.store.loadAll().items.first?.restore?.retrieval?.packsNotReady == 6 }
             #expect(await progress()?.operation.restore?.retrieval?.requestedAt == start + 1)
 
             // These wait for the restore, and do not hold the backups back.
@@ -460,17 +460,18 @@ struct ArchiveRestoreRunTests {
             await runner.idle()
             var restore = try #require(await runner.restores().first)
             #expect(restore.operation.restore?.retrieval?.requestedAt == start + 1 + 30 * hour)
-            #expect(restore.stateText.contains("bringing back 6 packs") && restore.stateText.contains("expected by"))
+            #expect(restore.stateText.contains("6 packs were not ready yet") && restore.stateText.contains("expected by"))
 
-            // A run that finds every pack ready says nothing of a wait.
+            // A run that finds every pack ready, or fails before it asks, says
+            // nothing of a wait, so the text must stay true after either.
             try setup.script("restore", "echo '[0:01] 0.00%  0'; echo '[0:02] 40.00%  1'; exit 1")
             setup.advance(hour)
             await runner.startDue()
             await runner.idle()
             restore = try #require(await runner.restores().first)
-            #expect(!restore.stateText.contains("bringing back") && restore.operation.restore?.retrieval?.requestedAt == start + 1 + 30 * hour)
+            #expect(restore.stateText.contains("last time Svalbard had to wait for Amazon S3, 6 packs were not ready yet") && restore.operation.restore?.retrieval?.requestedAt == start + 1 + 30 * hour)
 
-            // One that cannot reach S3 changes neither.
+            // Nor does one that cannot reach S3.
             try setup.script("restore", "exit 1")
             setup.advance(47 * hour)
             await runner.startDue()
