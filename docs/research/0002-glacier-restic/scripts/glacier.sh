@@ -23,6 +23,10 @@
 # Optional: SVALBARD_COST_LIMIT (USD, default 2), SVALBARD_SESSION_SECONDS
 # (lifetime of the role's credentials, default 3600).
 #
+# ../../0091-flexible-retrieval/scripts/flexible.sh runs the same steps for the
+# experiment of https://github.com/frippz/Svalbard/issues/91, by setting
+# SVALBARD_EXPERIMENT=0091; what differs is under "the experiments" below.
+#
 # State (bucket and role names, the repository password) lives in
 # out/state/, results in out/results/; both are gitignored. It replaces the
 # bucket, account, region, user and host
@@ -31,6 +35,12 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
+experiment=${SVALBARD_EXPERIMENT:-0002}
+case $experiment in
+  0002) ;;
+  0091) here=$(cd "$here/../0091-flexible-retrieval" && pwd) || exit 1 ;;
+  *) echo "glacier.sh: SVALBARD_EXPERIMENT must be 0002 or 0091" >&2; exit 1 ;;
+esac
 out="$here/out"
 bin="$out/bin"
 data="$out/dataset"
@@ -52,41 +62,63 @@ for var in $(env | cut -d= -f1 | grep -E '^(RESTIC_|AWS_)'); do
 done
 export PATH="$bin:$PATH"
 
-# --- limits and prices ---------------------------------------------------
+# --- limits --------------------------------------------------------------
 
 mib=1048576
-dataset_limit=$((1024 * mib)) # the plan refuses more than 1 GiB in total
-cost_limit=${SVALBARD_COST_LIMIT:-2}
 # Standard retrievals take up to 12 hours and Bulk up to 48
 # (https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects-retrieval-options.html);
 # restic's own default timeout is 24h (README, restic's cold storage support).
 timeout_standard=13h
 timeout_bulk=49h
 
-# Upper-bound prices in USD: the highest of every commercial region listed in
-# the AWS Price List offers AmazonS3GlacierDeepArchive, AmazonS3 and
-# AWSDataTransfer, publication 2026-11-29, so the estimate holds whatever
-# region the developer chose. The README's cost model gives the sources.
-p_gda_gb_month=0.0032   # Deep Archive storage and early deletion, per GB-month
-p_std_gb_month=0.0405   # S3 Standard storage (restored copies), per GB-month
-p_gda_put=0.0001        # PUT to Deep Archive, per request
-p_restore_std=0.00014   # Standard restore request, per request
-p_restore_bulk=0.000035 # Bulk restore request, per request
-p_retr_std_gb=0.028     # Standard retrieval, per GB
-p_retr_bulk_gb=0.008    # Bulk retrieval, per GB
-p_get=0.00000056        # GET and HEAD, per request
-p_egress_gb=0.154       # internet egress, per GB
+# --- the experiments -----------------------------------------------------
 
-# Quantities for the whole plan, both add-ons included, with margins: every
-# byte stored 180 days, every byte retrieved twice and downloaded three
-# times, restored copies kept 7 days, and far more requests than restic makes.
+# Upper-bound prices in USD: the highest of every commercial region listed in
+# the AWS Price List offers, so the estimate holds whatever region the
+# developer chose. The README of each experiment gives the sources.
+p_std_gb_month=0.0405 # S3 Standard storage (restored copies), per GB-month
+p_get=0.00000056      # GET and HEAD, per request
+p_egress_gb=0.154     # internet egress, per GB
+if [ "$experiment" = 0002 ]; then
+  class=DEEP_ARCHIVE
+  dataset_limit=$((1024 * mib)) # the plan refuses more than 1 GiB in total
+  cost_limit=${SVALBARD_COST_LIMIT:-2}
+  min_months=6            # the class's minimum storage duration
+  std_gb=0.75 bulk_gb=0.25
+  p_class_gb_month=0.0032 # storage and early deletion, per GB-month
+  p_class_put=0.0001      # PUT to the class, per request
+  p_restore_std=0.00014   # Standard restore request, per request
+  p_restore_bulk=0.000035 # Bulk restore request, per request
+  p_retr_std_gb=0.028     # Standard retrieval, per GB
+  p_retr_bulk_gb=0.008    # Bulk retrieval, per GB
+else
+  class=GLACIER
+  dataset_limit=1000000000 # #91 approves at most 1 GB
+  cost_limit=${SVALBARD_COST_LIMIT:-1}
+  # #91 approves 1 USD, so the variable can only lower the limit.
+  [[ $cost_limit =~ ^[0-9]*\.?[0-9]+$ ]] && awk -v l="$cost_limit" 'BEGIN { exit !(l <= 1) }' ||
+    die "SVALBARD_COST_LIMIT can only lower the approved limit of 1 USD"
+  min_months=3
+  std_gb=0.5 bulk_gb=0.5
+  p_class_gb_month=0.00765
+  p_class_put=0.000042
+  p_restore_std=0.00007
+  p_restore_bulk=0
+  p_retr_std_gb=0.014
+  p_retr_bulk_gb=0
+fi
+
+# Quantities for the whole plan, with margins: every byte stored for the
+# class's minimum, retrieved twice and downloaded three times, restored copies
+# kept 7 days, and far more requests than restic makes.
 estimate() {
-  awk -v gda="$p_gda_gb_month" -v std="$p_std_gb_month" -v put="$p_gda_put" \
+  awk -v class="$class" -v months="$min_months" -v std_gb="$std_gb" -v bulk_gb="$bulk_gb" \
+    -v cls="$p_class_gb_month" -v std="$p_std_gb_month" -v put="$p_class_put" \
     -v rs="$p_restore_std" -v rb="$p_restore_bulk" -v gs="$p_retr_std_gb" \
     -v gb="$p_retr_bulk_gb" -v get="$p_get" -v eg="$p_egress_gb" -v lim="$cost_limit" '
     BEGIN {
-      stored = 1.0; std_gb = 0.75; bulk_gb = 0.25
-      item("Deep Archive storage, 180 days minimum", stored * gda * 6)
+      stored = 1.0
+      item(class " storage, " months * 30 " days minimum", stored * cls * months)
       item("restored copies in Standard, 7 days", stored * std * 7 / 30)
       item("retrieval, Standard tier, twice", 2 * std_gb * gs)
       item("retrieval, Bulk tier, twice", 2 * bulk_gb * gb)
@@ -166,7 +198,7 @@ load_state() {
   elif $apply; then
     die "no state in $state; run setup first"
   fi
-  case $BUCKET in svalbard-0002-* | '<bucket>') ;; *) die "refusing unexpected bucket $BUCKET" ;; esac
+  case $BUCKET in "svalbard-$experiment-"* | '<bucket>') ;; *) die "refusing unexpected bucket $BUCKET" ;; esac
 }
 
 admin() { x aws --profile "${SVALBARD_AWS_PROFILE:-<profile>}" --region "$REGION" "$@"; }
@@ -177,7 +209,7 @@ as_role() {
   if ! $apply; then echo "   would run as the role: ${RESTIC_FEATURES:+RESTIC_FEATURES=$RESTIC_FEATURES }$*"; return 0; fi
   local creds
   creds=$(aws --profile "$SVALBARD_AWS_PROFILE" --region "$REGION" sts assume-role \
-    --role-arn "$ROLE_ARN" --role-session-name svalbard-0002 \
+    --role-arn "$ROLE_ARN" --role-session-name "svalbard-$experiment" \
     --duration-seconds "${SVALBARD_SESSION_SECONDS:-3600}" \
     --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text) ||
     die "could not assume $ROLE_NAME; if the SSO login expired, run aws sso login --profile $SVALBARD_AWS_PROFILE and rerun this step"
@@ -247,13 +279,14 @@ until_done() { # restic arguments...
 }
 
 check_repo() { # name
-  case $1 in core | bulk | lifecycle) ;; *) die "repository must be core, bulk or lifecycle" ;; esac
+  case $experiment:$1 in *:core | *:bulk | 0002:lifecycle) ;; *) die "experiment $experiment has no repository '$1'" ;; esac
 }
+only_0002() { [ "$experiment" = 0002 ] || die "$1 is not part of experiment $experiment"; }
 
 dataset_size() { find "$data" -type f -exec stat -f %z {} + 2>/dev/null | awk '{s+=$1} END {print s+0}'; }
 check_dataset() {
   local size; size=$(dataset_size)
-  [ "$size" -le "$dataset_limit" ] || die "the dataset holds $size bytes, more than the plan's 1 GiB"
+  [ "$size" -le "$dataset_limit" ] || die "the dataset holds $size bytes, more than the plan's $dataset_limit"
 }
 
 # --- commands --------------------------------------------------------------
@@ -282,23 +315,31 @@ dataset() {
     done
     (cd "$dir" && find . -type f | sort | xargs shasum -a 256) >"$data/$1.sha256"
   }
-  # 1016 MiB in all, under the plan's 1 GiB limit.
-  make_set core 24 472
-  make_set increment 0 8
+  if [ "$experiment" = 0002 ]; then # 1016 MiB in all
+    make_set core 24 472
+    make_set increment 0 8
+    make_set lifecycle 24 232
+  else # 512 MiB in all
+    make_set core 24 232
+  fi
   make_set bulk 24 232
-  make_set lifecycle 24 232
   check_dataset
   say "dataset: $(dataset_size) bytes in $data"
 }
 
 setup() {
-  confirm "Creates one S3 bucket (unversioned, no Object Lock, public access blocked, SSE-S3, tagged svalbard-experiment=0002) and one IAM role, svalbard-0002-<random>, that may only list that bucket and get, put, delete and restore its objects."
+  confirm "Creates one S3 bucket (unversioned, no Object Lock, public access blocked, SSE-S3, tagged svalbard-experiment=$experiment) and one IAM role, svalbard-$experiment-<random>, that may only list that bucket and get, put, delete and restore its objects."
   if $apply; then
     [ -e "$state/state.env" ] && die "state exists; tear the last run down first"
     mkdir -p "$state" && chmod 0700 "$state"
-    ACCOUNT=$(aws --profile "$SVALBARD_AWS_PROFILE" sts get-caller-identity --query Account --output text) || die "no identity"
+    local arn
+    arn=$(aws --profile "$SVALBARD_AWS_PROFILE" sts get-caller-identity --query Arn --output text) || die "no identity"
+    # The account's root user cannot assume a role
+    # (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-cli.html).
+    case $arn in *:root) die "the profile is the account's root user, which cannot assume the role; sign in as another user" ;; esac
+    ACCOUNT=$(cut -d: -f5 <<<"$arn")
     local suffix; suffix=$(openssl rand -hex 6)
-    BUCKET=svalbard-0002-$suffix; ROLE_NAME=svalbard-0002-$suffix
+    BUCKET=svalbard-$experiment-$suffix; ROLE_NAME=svalbard-$experiment-$suffix
     ROLE_ARN=arn:aws:iam::$ACCOUNT:role/$ROLE_NAME
     # Written before anything exists, so teardown can remove a partial setup.
     printf 'BUCKET=%s\nROLE_NAME=%s\nROLE_ARN=%s\nACCOUNT=%s\nREGION=%s\n' \
@@ -309,7 +350,7 @@ setup() {
   # us-east-1 takes no location constraint (unverified).
   if [ "$REGION" = us-east-1 ]; then admin s3api create-bucket --bucket "$BUCKET"
   else admin s3api create-bucket --bucket "$BUCKET" --create-bucket-configuration "LocationConstraint=$REGION"; fi || die "create-bucket failed"
-  admin s3api put-bucket-tagging --bucket "$BUCKET" --tagging 'TagSet=[{Key=svalbard-experiment,Value=0002}]' || die "tagging failed"
+  admin s3api put-bucket-tagging --bucket "$BUCKET" --tagging "TagSet=[{Key=svalbard-experiment,Value=$experiment}]" || die "tagging failed"
   admin s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true || die "public access block failed"
   admin s3api put-bucket-encryption --bucket "$BUCKET" --server-side-encryption-configuration \
@@ -321,8 +362,8 @@ setup() {
     {Effect:"Allow",Action:"s3:ListBucket",Resource:$b},
     {Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:RestoreObject"],Resource:($b+"/*")}]}')
   admin iam create-role --role-name "$ROLE_NAME" --assume-role-policy-document "$trust" \
-    --max-session-duration 43200 --tags Key=svalbard-experiment,Value=0002 || die "create-role failed"
-  admin iam put-role-policy --role-name "$ROLE_NAME" --policy-name svalbard-0002 --policy-document "$policy" || die "put-role-policy failed"
+    --max-session-duration 43200 --tags "Key=svalbard-experiment,Value=$experiment" || die "create-role failed"
+  admin iam put-role-policy --role-name "$ROLE_NAME" --policy-name "svalbard-$experiment" --policy-document "$policy" || die "put-role-policy failed"
   say "Verify: no versioning, no Object Lock"
   if $apply; then
     # Under pipefail a failing aws call fails a pipeline even when grep
@@ -339,13 +380,13 @@ setup() {
 
 backup() { # repository
   check_repo "$1"; check_dataset
-  local class="-o s3.storage-class=DEEP_ARCHIVE"
-  [ "$1" = lifecycle ] && class="" # uploaded as STANDARD; the lifecycle rule moves it
-  confirm "Initialises the restic repository $1/ in the bucket and backs up $data/$1${class:+ with data packs in DEEP_ARCHIVE}."
+  local option="-o s3.storage-class=$class"
+  [ "$1" = lifecycle ] && option="" # uploaded as STANDARD; the lifecycle rule moves it
+  confirm "Initialises the restic repository $1/ in the bucket and backs up $data/$1${option:+ with data packs in $class}."
   begin_log "backup-$1"; repo_env "$1"
   restic_ init || die "init failed"
   # shellcheck disable=SC2086
-  restic_ $class backup --tag first "$data/$1" || die "backup failed"
+  restic_ $option backup --tag first "$data/$1" || die "backup failed"
   restic_ snapshots || die "snapshots failed"
   if [ "$1" = lifecycle ]; then
     say "Adds a lifecycle rule moving lifecycle/data/ to DEEP_ARCHIVE; rules run daily and asynchronously, so check with status"
@@ -384,7 +425,7 @@ inspect() { # repository
   confirm "Reads the object listing, the repository index and one byte of a data pack."
   begin_log "inspect-$1"; repo_env "$1"
   $apply || { as_role aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$1/"; return; }
-  local types="$state/$1-pack-types" listing="$state/$1-status" bad=0 key class type
+  local types="$state/$1-pack-types" listing="$state/$1-status" bad=0 key found type
   # restic marks a pack holding tree blobs as metadata and keeps it STANDARD.
   local ids id
   ids=$(restic_ list index) && [ -n "$ids" ] || die "could not list the index"
@@ -392,19 +433,19 @@ inspect() { # repository
     restic_ cat index "$id" | jq -r '.packs[] | "\(.id) \(.blobs[0].type)"' || die "could not read index $id"
   done >"$types"
   status "$1" >"$listing" && [ -s "$listing" ] || die "could not list the repository's objects"
-  while IFS=$'\t' read -r key class _; do
+  while IFS=$'\t' read -r key found _; do
     case $key in
       */data/*) type=$(awk -v id="${key##*/}" '$1 == id {print $2}' "$types") ;;
       *) type=metadata ;;
     esac
     expect=STANDARD
-    [ "$type" = data ] && expect=DEEP_ARCHIVE
+    [ "$type" = data ] && expect=$class
     # A lifecycle rule on data/ also moves tree packs of 128 KB or more.
     [ "$1" = lifecycle ] && [ "$type" = tree ] && continue
-    [ "$class" = "$expect" ] || { echo "UNEXPECTED $key ($type) is $class, expected $expect"; bad=1; }
+    [ "$found" = "$expect" ] || { echo "UNEXPECTED $key ($type) is $found, expected $expect"; bad=1; }
   done <"$listing"
   cut -f2 "$listing" | sort | uniq -c
-  key=$(awk -F'\t' '$2 == "DEEP_ARCHIVE" {print $1; exit}' "$listing")
+  key=$(awk -F'\t' -v class="$class" '$2 == class {print $1; exit}' "$listing")
   if [ -n "$key" ]; then
     say "Plain read of $key (expected to fail with InvalidObjectState)"
     local reply
@@ -412,7 +453,7 @@ inspect() { # repository
     echo "$reply"
     grep -q InvalidObjectState <<<"$reply" || { echo "UNEXPECTED: the read did not fail with InvalidObjectState"; bad=1; }
   else
-    echo "UNEXPECTED: no DEEP_ARCHIVE object"; bad=1
+    echo "UNEXPECTED: no $class object"; bad=1
   fi
   [ $bad = 0 ] || die "inspect: NOT as expected; see above"
   say "inspect: as expected"
@@ -420,6 +461,7 @@ inspect() { # repository
 
 # Step 3: what works while the data is archived, without s3-restore.
 archived() {
+  only_0002 archived
   confirm "Runs snapshots, check without --read-data and a small second backup against core/, without the s3-restore flag."
   begin_log archived; repo_env core
   restic_ snapshots; echo "exit $?"
@@ -434,7 +476,10 @@ restore() { # repository plain|one|all
   check_repo "$1"
   local mode=${2:-} tier=Standard timeout=$timeout_standard target="$out/restore/$1-${2:-}"
   [ "$1" = bulk ] && { tier=Bulk; timeout=$timeout_bulk; }
-  case $mode in plain | one | all) ;; *) die "restore mode must be plain, one or all" ;; esac
+  case $experiment:$mode in 0002:plain | 0002:one | *:all) ;; *) die "experiment $experiment has no restore mode '$mode'" ;; esac
+  # #91 interrupts one wait and times the other undisturbed.
+  local interrupt=true
+  [ "$experiment:$1" = 0091:bulk ] && interrupt=false
   confirm "Restores the first snapshot of $1/ ($mode) into $target, requesting $tier retrievals with restore-days=1 where the flag is set."
   begin_log "restore-$1-$mode"; repo_env "$1"
   local opts; opts=$(cold_restore_opts "$tier" "$timeout")
@@ -443,7 +488,8 @@ restore() { # repository plain|one|all
       plain) as_role restic restore "<first>" --target "$target"; echo "   for at most 10 minutes" ;;
       one) as_role env RESTIC_FEATURES=s3-restore restic "$opts" restore "<first>" --include large.bin --target "$target" ;;
       all) as_role env RESTIC_FEATURES=s3-restore restic "$opts" restore "<first>" --target "$target"
-        echo "   stopped 2 minutes into the warm-up, then rerun with fresh credentials until it ends" ;;
+        $interrupt && echo "   stopped 2 minutes into the warm-up"
+        echo "   rerun with fresh credentials until it ends" ;;
     esac
     return
   fi
@@ -451,7 +497,11 @@ restore() { # repository plain|one|all
   local snap start run="$state/first-run-$1.log" rc
   snap=$(restic_ snapshots --tag first --json | jq -r '.[0].id // empty') && [ -n "$snap" ] || die "no first snapshot"
   say "before:"; cold "$1"
-  start=$(date +%s)
+  # Kept until the restore succeeds, so a rerun after the sign-on expired still
+  # counts from the first request, and does not stop the wait on purpose again.
+  local started="$state/started-$1-$mode"
+  if [ -s "$started" ]; then interrupt=false; else date +%s >"$started"; fi
+  start=$(cat "$started")
   case $mode in
     # Expected to fail or be stopped: what the user sees is the result.
     plain) limited 600 restic_ restore "$snap" --target "$target"; echo "exit $?"; rc=0 ;;
@@ -459,22 +509,25 @@ restore() { # repository plain|one|all
       # shellcheck disable=SC2086
       RESTIC_FEATURES=s3-restore until_done $opts restore "$snap" --include large.bin --target "$target"; rc=$? ;;
     all)
-      say "first run, stopped 2 minutes after the warm-up starts"
-      # shellcheck disable=SC2086
-      AS_ROLE_EXEC=1 RESTIC_FEATURES=s3-restore restic_ $opts restore "$snap" --target "$target" >"$run" 2>&1 &
-      local pid=$! waited=0
-      while kill -0 $pid 2>/dev/null && ! grep -q 'warming up' "$run" && [ $waited -lt 1800 ]; do
-        sleep 10; waited=$((waited + 10))
-      done
-      grep -q 'warming up' "$run" || echo "UNEXPECTED: no warm-up message before the stop"
-      sleep 120; stop $pid; echo "first run exit $?"; cat "$run"
-      say "after the stop:"; cold "$1"
+      if $interrupt; then
+        say "first run, stopped 2 minutes after the warm-up starts"
+        # shellcheck disable=SC2086
+        AS_ROLE_EXEC=1 RESTIC_FEATURES=s3-restore restic_ $opts restore "$snap" --target "$target" >"$run" 2>&1 &
+        local pid=$! waited=0
+        while kill -0 $pid 2>/dev/null && ! grep -q 'warming up' "$run" && [ $waited -lt 1800 ]; do
+          sleep 10; waited=$((waited + 10))
+        done
+        grep -q 'warming up' "$run" || echo "UNEXPECTED: no warm-up message before the stop"
+        sleep 120; stop $pid; echo "first run exit $?"; cat "$run"
+        say "after the stop:"; cold "$1"
+      fi
       # shellcheck disable=SC2086
       RESTIC_FEATURES=s3-restore until_done $opts restore "$snap" --target "$target"; rc=$? ;;
   esac
-  say "elapsed $(($(date +%s) - start)) s"
+  say "elapsed $(($(date +%s) - start)) s since the first request"
   say "after:"; cold "$1"
   [ "$rc" = 0 ] || die "restore failed with exit $rc"
+  rm -f "$started"
 }
 
 # Step 7: restored files against the source, then check --read-data.
@@ -508,6 +561,7 @@ verify() { # repository [one|all]
 # once no restored copy is left, so any read of an archived pack fails
 # visibly. The expiry date is not enough: copies outlived it in #8.
 prune() {
+  only_0002 prune
   confirm "Forgets the first snapshot of core/ and runs prune --repack-cacheable-only, deleting the data packs only it used (each incurs Deep Archive's early-deletion charge)."
   begin_log prune; repo_env core
   local listing; listing=$(status core) && ! grep -q HEAD-FAILED <<<"$listing" || die "could not read the objects' state"
@@ -539,7 +593,7 @@ teardown() {
   local tag batch key id ok=1
   tag=$(admin s3api get-bucket-tagging --bucket "$BUCKET" --output text \
     --query 'TagSet[?Key==`svalbard-experiment`].Value' 2>/dev/null)
-  if [ "$tag" = 0002 ]; then
+  if [ "$tag" = "$experiment" ]; then
     admin s3api delete-bucket-lifecycle --bucket "$BUCKET"
     while :; do
       batch=$(admin s3api list-object-versions --bucket "$BUCKET" --max-items 1000 --output json |
@@ -554,15 +608,15 @@ teardown() {
       done
     admin s3api delete-bucket --bucket "$BUCKET" || die "delete-bucket failed"
   else
-    say "$BUCKET is missing or not tagged svalbard-experiment=0002; left untouched"
+    say "$BUCKET is missing or not tagged svalbard-experiment=$experiment; left untouched"
   fi
   tag=$(admin iam list-role-tags --role-name "$ROLE_NAME" --output text \
     --query 'Tags[?Key==`svalbard-experiment`].Value' 2>/dev/null)
-  if [ "$tag" = 0002 ]; then
-    admin iam delete-role-policy --role-name "$ROLE_NAME" --policy-name svalbard-0002
+  if [ "$tag" = "$experiment" ]; then
+    admin iam delete-role-policy --role-name "$ROLE_NAME" --policy-name "svalbard-$experiment"
     admin iam delete-role --role-name "$ROLE_NAME" || die "delete-role failed"
   else
-    say "$ROLE_NAME is missing or not tagged svalbard-experiment=0002; left untouched"
+    say "$ROLE_NAME is missing or not tagged svalbard-experiment=$experiment; left untouched"
   fi
   say "Verify:"
   local reply
@@ -582,8 +636,9 @@ case $cmd in
   setup) setup ;;
   backup | status | inspect | restore | verify) load_state; "$cmd" "$@" ;;
   archived | prune | teardown) load_state; "$cmd" ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+  *) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
      echo "Commands: fetch, dataset, scrub, estimate, setup, backup <repo>, inspect <repo>, archived,"
      echo "  restore <repo> plain|one|all, status <repo>, verify <repo> [one|all], prune, teardown"
-     echo "Repositories: core, bulk, lifecycle" ;;
+     echo "Repositories: core, bulk, lifecycle; experiment 0091 has only core and bulk,"
+     echo "  restore mode all, and neither archived nor prune" ;;
 esac
