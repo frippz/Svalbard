@@ -19,13 +19,16 @@ enum RetrievalTier: String, Codable, CaseIterable, Sendable, Identifiable {
         }
     }
 
+    /// Also how a command that retrieves is known: `ResticCommand.retrieves`.
+    static let enableOption = "s3.enable-restore=true"
+
     /// Why each: docs/backup-runner.md#restoring-from-glacier.
     var resticOptions: [String] {
         let timeout = switch self {
         case .standard: "24h"
         case .bulk: "72h"
         }
-        return ["-o", "s3.enable-restore=true", "-o", "s3.restore-tier=\(rawValue)", "-o", "s3.restore-days=7", "-o", "s3.restore-timeout=\(timeout)"]
+        return ["-o", Self.enableOption, "-o", "s3.restore-tier=\(rawValue)", "-o", "s3.restore-days=7", "-o", "s3.restore-timeout=\(timeout)"]
     }
 }
 

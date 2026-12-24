@@ -62,10 +62,17 @@ struct ArchiveRestoreMessageTests {
         ("The provided token has expired.", .s3Refused),
         ("Fatal: unable to open repository: feature flag `s3-restore` is required to use `-o s3.enable-restore=true`", .cannotRetrieve),
         ("unknown feature flag \"s3-restore\"", .cannotRetrieve),
-        ("dial tcp: no such host", nil),
+        ("Fatal: dial tcp: no such host", nil),
+        // What a file or folder is called says nothing about S3.
+        ("ignoring error for /x/feature flags.md: connection reset", nil),
+        ("ignoring error for /x/unknown feature flag \"s3-restore\": connection reset", nil),
+        ("ignoring error for /Access Denied: no space left on device", nil),
+        // Nor is another reason hidden.
+        ("ignoring error for /a: Access Denied.\nignoring error for /b: no space left on device", nil),
+        ("ignoring error for /a: Access Denied.\nFatal: There were 1 errors", .s3Refused),
     ])
     func whatS3RefusesIsToldInSvalbardsOwnWords(_ text: String, _ outcome: ResticOutcome?) {
-        #expect(ResticOutcome(retrievalError: text) == outcome)
+        #expect(ResticOutcome(s3Error: text) == outcome)
         guard let outcome else { return }
         var operation = ResticOperation(command: command, repository: "/r", savedAt: start)
         operation.state = .failed
@@ -92,12 +99,15 @@ struct ArchiveRestoreRetryTests {
     }
 
     @Test func theDeadlineIsADayAfterTheLongestWait() {
-        func retrieval(_ tier: RetrievalTier) -> Restore.Retrieval { .init(tier: tier, startedAt: start) }
+        func retrieval(_ tier: RetrievalTier) -> Restore.Retrieval { .init(tier: tier, startedAt: start - 20 * hour, requestedAt: start) }
         #expect(retrieval(.standard).latestExpectedEnd == start + 12 * hour)
         #expect(retrieval(.standard).deadline == start + 36 * hour)
         #expect(retrieval(.bulk).latestExpectedEnd == start + 48 * hour)
         #expect(retrieval(.bulk).deadline == start + 72 * hour)
         #expect(Restore.Retrieval(tier: .bulk).deadline == nil)
+        // No packs are expected before S3 has said so.
+        let started = Restore.Retrieval(tier: .standard, startedAt: start)
+        #expect(started.latestExpectedEnd == nil && started.deadline == start + 36 * hour)
     }
 
     /// Nothing else may have two restic processes on one repository.
@@ -264,7 +274,9 @@ struct ArchiveRestoreRunTests {
             let id = try await setup.restore(.bulk, with: runner)
             func progress() async -> RestoreProgress? { await runner.restores().first { $0.id == id } }
             try await setup.until { await progress()?.packsAwaited == 6 && setup.awake.isEmpty }
-            #expect(await progress()?.operation.restore?.retrieval?.startedAt == start + 1)
+            // Saved, for after a crash too.
+            try await setup.until { setup.store.loadAll().items.first?.restore?.retrieval?.packsAwaited == 6 }
+            #expect(await progress()?.operation.restore?.retrieval?.requestedAt == start + 1)
 
             // These wait for the restore, and do not hold the backups back.
             try await setup.add("check", to: runner)
@@ -429,6 +441,55 @@ struct ArchiveRestoreRunTests {
         }
     }
 
+    /// The runs before could not reach S3, so nothing was being retrieved.
+    @Test(.timeLimit(.minutes(1)))
+    func theWaitCountsFromWhenS3WasAskedAndIsToldBetweenRuns() async throws {
+        try await withSetup { setup in
+            try setup.script("restore", "echo 'no route' >&2; exit 1")
+            let runner = setup.runner()
+            await runner.start()
+            try await setup.restore(.standard, with: runner)
+            await runner.idle()
+            #expect(await runner.restores().first?.stateText.contains("expected by") == false)
+
+            try setup.script("restore", "echo 'Info: warming up 6 packs from cold storage, this may take a while...'; echo 'no route' >&2; exit 1")
+            setup.advance(30 * hour)
+            await runner.startDue()
+            await runner.idle()
+            var restore = try #require(await runner.restores().first)
+            #expect(restore.operation.restore?.retrieval?.requestedAt == start + 1 + 30 * hour)
+            #expect(restore.stateText.contains("bringing back 6 packs") && restore.stateText.contains("expected by"))
+
+            // A run that cannot reach S3 changes neither.
+            try setup.script("restore", "exit 1")
+            setup.advance(47 * hour)
+            await runner.startDue()
+            await runner.idle()
+            restore = try #require(await runner.restores().first)
+            #expect(restore.operation.state == .failed)
+            #expect(restore.operation.restore?.retrieval?.requestedAt == start + 1 + 30 * hour)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRestoreGoesOnPastTheDeadlineThatItsFirstRunWouldGive() async throws {
+        try await withSetup { setup in
+            try setup.script("restore", "exit 1")
+            let runner = setup.runner()
+            await runner.start()
+            try await setup.restore(.standard, with: runner)
+            await runner.idle()
+            try setup.script("restore", "echo 'Info: warming up 6 packs from cold storage, this may take a while...'; exit 1")
+            setup.advance(30 * hour)
+            await runner.startDue()
+            await runner.idle()
+            setup.advance(10 * hour)
+            await runner.startDue()
+            await runner.idle()
+            #expect(await runner.restores().first?.operation.state == .pending)
+        }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func refusedCredentialsAreToldWhileItTriesAgainAndACorrectedKeyFinishesIt() async throws {
         try await withSetup { setup in
@@ -463,7 +524,7 @@ struct ArchiveRestoreRunTests {
             try await setup.until { setup.log == ["restore", "backup"] }
             await runner.cancel(id)
             try await setup.until { await runner.restores().first?.operation.state == .cancelled }
-            #expect(await runner.restores().first?.stateText.contains("Retrievals already requested from Amazon S3 are still billed.") == true)
+            #expect(await runner.restores().first?.stateText.contains(ResticOperation.stillBilled) == true)
             #expect(await runner.backups().count == 1)
             try setup.script("go", "")
             await runner.idle()
@@ -514,6 +575,31 @@ struct ArchiveRestoreSizeTests {
         #expect(offer.bytes == 3500)
         #expect(offer.costText == "No estimate available")
         #expect(try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted() == before)
+    }
+
+    @Test @MainActor func aSizeThatCannotBeReadSaysWhatToDo() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stub = folder.appending(path: "restic")
+        try Data("#!/bin/sh\necho '{\"message_type\":\"exit_error\",\"code\":1,\"message\":\"Fatal: unable to open config file: Stat: Access Denied.\\nIs there a repository?\"}' >&2\nexit 1\n".utf8).write(to: stub)
+        chmod(stub.path, 0o755)
+        let reader = SnapshotReader(restic: ResticRunner(executable: stub), repositories: { ResticRepository(location: $0, password: "") })
+        let set = BackupSet(id: UUID(), planID: UUID(), destinationID: archive.id, repository: "/r", repositoryID: "abc", storageClass: .glacierDeepArchive)
+        let snapshot = Snapshot(id: "abc", time: start, paths: [])
+        func failure(_ names: [String]) async throws -> String {
+            let items = try names.map {
+                try JSONDecoder().decode(SnapshotItem.self, from: Data(#"{"name":"\#($0)","path":"/x/\#($0)","type":"file"}"#.utf8))
+            }
+            let offer = ArchiveRestoreOffer(items, at: .init(snapshot: snapshot, folder: "/x"), to: folder, from: set, at: archive, reader: reader)
+            await offer.loadSize()
+            guard case .failed(let reason) = offer.size else { return "" }
+            return reason
+        }
+        let refused = try await failure(["a"])
+        #expect(refused.contains("Amazon S3 refused the access key") && refused.contains("in Settings") && !refused.contains("Access Denied"))
+        let many = try await failure((0..<20_000).map { "a name of about thirty chars \($0)" })
+        #expect(many == Restorer.Failure.tooManyItems.localizedDescription)
     }
 
     @Test @MainActor func theSizeIsReadWithoutTheRetrievalOptions() async throws {

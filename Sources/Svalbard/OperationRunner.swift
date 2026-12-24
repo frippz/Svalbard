@@ -138,7 +138,8 @@ actor OperationRunner {
             let reading = progress.restores.withLock { $0[operation.id] }
             return RestoreProgress(
                 operation: operation, isRunning: runs[operation.id] != nil,
-                status: reading?.status, packsAwaited: reading?.packsAwaited)
+                status: reading?.status,
+                packsAwaited: reading?.packsAwaited)
         }
     }
 
@@ -163,7 +164,7 @@ actor OperationRunner {
                 runs[operation.id] = Task { await self.run(operation.id) }
             }
         }
-        setTimer()
+        setTimer(after: date)
         onChange()
     }
 
@@ -277,6 +278,8 @@ actor OperationRunner {
                     return $0[id]?.packsAwaited != nil
                 }
                 awake?.hold(!waits)
+                // Saved while it waits, for after a crash too.
+                if case .retrieving = message { Task { await self.saveRetrieval(id, at: now()) } }
             default: break
             }
         }, onStart: { process in
@@ -294,7 +297,17 @@ actor OperationRunner {
         save(operation)
     }
 
+    /// Keeps what the run said about its retrieval, if anything.
+    private func saveRetrieval(_ id: ResticOperation.ID, at date: Date) {
+        guard let reading = progress.restores.withLock({ $0[id] }), reading.hasRequested, var operation = operations[id] else { return }
+        if operation.restore?.retrieval?.requestedAt == nil { operation.restore?.retrieval?.requestedAt = date }
+        operation.restore?.retrieval?.packsAwaited = reading.packsAwaited
+        operations[id] = operation
+        save(operation)
+    }
+
     private func ended(_ id: ResticOperation.ID, _ result: ResticResult) {
+        saveRetrieval(id, at: now())
         runs[id] = nil
         progress.backups.withLock { $0[id] = nil }
         progress.restores.withLock { $0[id] = nil }
@@ -390,9 +403,12 @@ actor OperationRunner {
 
     /// A timer on the clock that counts sleep too. Wake and launch also call
     /// `startDue()`, so a missed timer only delays a run.
-    private func setTimer() {
+    ///
+    /// - Parameter date: what was due by then has started, or starts when what
+    ///   it waits for ends.
+    private func setTimer(after date: Date) {
         timer?.cancel()
-        let next = waiting.compactMap(\.nextRun).min()
+        let next = waiting.compactMap(\.nextRun).filter { $0 > date }.min()
         guard let next else { return }
         let wait = max(next.timeIntervalSince(now()), 0)
         timer = Task {
@@ -471,8 +487,10 @@ struct RestoreProgress: Sendable, Identifiable {
 /// What a running restore said last.
 struct RestoreReading: Sendable {
     private(set) var status: RestoreStatus?
+    private(set) var hasRequested = false
     /// `nil` unless it only waits. restic does not say when the wait is over,
-    /// so it is once the first data has come.
+    /// so it is once the first data has come:
+    /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/restorer/filerestorer.go#L209-L215
     private(set) var packsAwaited: Int?
     /// How far the restore was when the wait began, as a later run finds some
     /// files already there.
@@ -481,6 +499,7 @@ struct RestoreReading: Sendable {
     mutating func add(_ message: ResticMessage) {
         switch message {
         case .retrieving(let packs):
+            hasRequested = true
             packsAwaited = packs
             fractionAtWait = nil
         case .restoreStatus(let status):

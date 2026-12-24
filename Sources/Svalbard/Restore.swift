@@ -18,13 +18,20 @@ struct Restore: Codable, Equatable, Sendable {
     /// What the user accepted for a restore that S3 must bring back first.
     struct Retrieval: Codable, Equatable, Sendable {
         var tier: RetrievalTier
-        /// When restic first started, and so asked S3 for the packs.
+        /// When restic first started. It may have asked S3 for some packs
+        /// from then on.
         var startedAt: Date?
+        /// When restic first said that S3 brings packs back. Later than
+        /// `startedAt` when the first runs could not reach S3.
+        var requestedAt: Date?
+        /// How many packs the last run still waited for.
+        var packsAwaited: Int?
 
-        var latestExpectedEnd: Date? { startedAt?.addingTimeInterval(TimeInterval(tier.longestWaitHours) * 3600) }
+        private var longestWait: TimeInterval { TimeInterval(tier.longestWaitHours) * 3600 }
+        var latestExpectedEnd: Date? { requestedAt?.addingTimeInterval(longestWait) }
         /// The first run to fail after it ends the restore:
         /// docs/backup-runner.md#restoring-from-glacier.
-        var deadline: Date? { latestExpectedEnd?.addingTimeInterval(24 * 3600) }
+        var deadline: Date? { (requestedAt ?? startedAt)?.addingTimeInterval(longestWait + 24 * 3600) }
     }
 
     // These read the disk, which may be slow or gone, so never on an actor.
@@ -116,12 +123,7 @@ struct Restorer: Sendable {
             guard tier != nil || !retrieves else { throw Failure.noTier }
             let tier = retrieves ? tier : nil
             let names = items.map(\.name)
-            // macOS refuses to start a program whose arguments and
-            // environment are over `ARG_MAX`: execve(2). It seems to count a
-            // pointer for each (unverified). Half leaves room for the rest.
-            let size = Restore.command(names, in: folder, of: snapshot.id, to: parent.path, options: [])
-                .arguments.reduce(0) { $0 + $1.utf8.count + 1 + MemoryLayout<Int>.size }
-            guard size < Int(ARG_MAX) / 2 else { throw Failure.tooManyItems }
+            try Self.checkCount(names, in: folder, of: snapshot, to: parent.path)
             let target = try makeFolder(named: Self.folderName(plan: plan, time: snapshot.time), in: parent)
             let command = Restore.command(names, in: folder, of: snapshot.id, to: target.path, options: destination.resticOptions(backupSet.storageClass) + (tier?.resticOptions ?? []) + options)
             do {
@@ -139,6 +141,15 @@ struct Restorer: Sendable {
             Self.logger.error("No restore was started: \(error.localizedDescription, privacy: .private)")
             throw error
         }
+    }
+
+    /// macOS refuses to start a program whose arguments and environment are
+    /// over `ARG_MAX`: execve(2). It seems to count a pointer for each
+    /// (unverified). Half leaves room for the rest.
+    static func checkCount(_ names: [String], in folder: String, of snapshot: Snapshot, to parent: String) throws {
+        let size = Restore.command(names, in: folder, of: snapshot.id, to: parent, options: [])
+            .arguments.reduce(0) { $0 + $1.utf8.count + 1 + MemoryLayout<Int>.size }
+        guard size < Int(ARG_MAX) / 2 else { throw Failure.tooManyItems }
     }
 
     /// Restored files would be written among a repository's own.

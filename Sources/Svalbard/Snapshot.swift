@@ -92,6 +92,8 @@ struct SnapshotReader: Sendable {
                 switch result.outcome {
                 case .noRepository: "The backup could not be found. Check that the destination is connected and holds this backup."
                 case .wrongPassword: "The encryption password does not open this backup. Check the encryption password."
+                case .failed where ResticOutcome(s3Error: result.errorText) == .s3Refused:
+                    "Amazon S3 refused the access key, or the key has expired. No backup was changed. \(ResticOperation.s3RefusedAdvice) Then try again."
                 default: "\(ResticOperation.Failure(result).summary)\nNo backup was changed. Check the destination, then try again."
                 }
             case .noSize: "restic did not say how large the files are. Nothing was restored or requested. Try again, or restart Svalbard."
@@ -122,11 +124,14 @@ struct SnapshotReader: Sendable {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    /// How many bytes restoring the items writes. A dry run, which reads only
-    /// what is listed, so it asks S3 for no archived data.
+    /// How many bytes restoring the items writes. A dry run reads no backed up
+    /// data, so S3 has nothing to bring back:
+    /// docs/backup-runner.md#restoring-from-glacier.
     func size(of items: [String], in folder: String, of snapshot: Snapshot, in backupSet: BackupSet, at destination: Destination) async throws -> UInt64 {
-        // A folder that never exists, since files that are there would not
-        // count.
+        // Refused here too, before the user has accepted anything.
+        try Restorer.checkCount(items, in: folder, of: snapshot, to: "")
+        // Nothing is written, but restic wants a folder. This one never
+        // exists, so no file can count as already restored.
         let messages = try await read(
             "restore", ["--dry-run", "--target", "/var/empty/svalbard"] + Restore.selection(items, in: folder, of: snapshot.id),
             in: backupSet, at: destination)

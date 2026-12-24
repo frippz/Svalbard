@@ -357,7 +357,8 @@ the run but not the retrieval, which carries on inside S3. restic's source notes
 that its timers pause during standby
 ([lock.go](https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/repository/lock.go#L197-L199)), so the timeout counts
 roughly the hours awake. Svalbard keeps its own deadline by the clock: the
-tier's longest wait plus 24 hours, from when restic first started. The first run to end in a failure after it
+tier's longest wait plus 24 hours, from when restic first said that it waits for
+packs, or until then from its first start. The first run to end in a failure after it
 stops the operation and asks the user. A deadline never stops a run, so packs
 that became ready while the Mac slept, and slow downloads, are still finished.
 
@@ -380,9 +381,9 @@ retries. #8's script retried without a delay and used up its last 34 attempts in
 seconds once its login had expired (seen in #8).
 
 **Refused credentials** are retried too, since a corrected key in Settings
-finishes the restore, and shown at once with what to check. S3 answers most
-refusals with a bare "Access Denied", so Svalbard cannot tell an expired key
-from one that may not restore objects.
+finishes the restore, and shown at once with what to check. restic reported a
+refused key only as "Access Denied" (seen with restic 0.20.0 against the
+stand-in; unverified for S3), so Svalbard does not claim to know why.
 
 **Cancelling** stops restic, not the retrievals already requested, which are
 still billed. Svalbard says so.

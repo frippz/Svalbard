@@ -80,6 +80,8 @@ extension ResticOperation {
     /// https://docs.aws.amazon.com/AmazonS3/latest/API/API_RestoreObject.html
     static let s3RefusedAdvice = "Check the S3 access key in Settings, and that AWS allows it to read and restore objects in the bucket (s3:GetObject and s3:RestoreObject)."
 
+    static let stillBilled = "Any retrievals already requested from Amazon S3 are still billed."
+
     static let retryDelays: [TimeInterval] = [5 * 60, 15 * 60, 60 * 60]
 
     enum Next: Equatable {
@@ -133,11 +135,11 @@ extension ResticOperation {
         case .nothingToConfirm: "Back up again."
         case .restoreFolderMissing: "Restore the files again to another folder."
         case .notRestored: "Browse the snapshot and restore them again."
-        case .s3Refused: "\(Self.s3RefusedAdvice) Then restore the files again. Retrievals already requested are still billed."
+        case .s3Refused: "\(Self.s3RefusedAdvice) Then restore the files again. \(Self.stillBilled)"
         case .cannotRetrieve: "Install the latest Svalbard, then restore the files again."
         case .failed(.notStarted(reason: Self.secretsUnreadable)): "Check the S3 access key in Settings and the encryption password."
         default: restore?.retrieval?.deadline != nil
-            ? "Svalbard kept trying until a day after the longest wait. Check the network and the S3 access key, then restore the files again. Retrievals already requested are still billed."
+            ? "Svalbard kept trying until a day after the longest wait. Check the network and the S3 access key, then restore the files again. \(Self.stillBilled)"
             : "Svalbard tried \(failedRuns) times. Check the destination, then \(command.name == "restore" ? "restore the files" : "try") again."
         }
         return MenuBarStatus.Problem(

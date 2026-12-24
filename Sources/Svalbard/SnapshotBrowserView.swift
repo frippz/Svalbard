@@ -14,7 +14,7 @@ struct SnapshotBrowserView: View {
         if let backupSet = library.backupSet(backupSetID), let destination = library.destination(backupSet.destinationID) {
             SnapshotBrowserContent(
                 library: library, backupSet: backupSet,
-                title: library.plan(backupSet.planID)?.name ?? "Snapshots", subtitle: destination.name,
+                title: library.plan(backupSet.planID)?.name ?? "Snapshots",
                 destination: destination,
                 browser: SnapshotBrowser(backupSet: backupSet, destination: destination, reader: library.snapshotReader),
                 showRestores: showRestores)
@@ -28,7 +28,6 @@ private struct SnapshotBrowserContent: View {
     let library: BackupLibrary
     let backupSet: BackupSet
     let title: String
-    let subtitle: String
     let destination: Destination
     /// The first one stays while the view is shown.
     @State var browser: SnapshotBrowser
@@ -41,7 +40,7 @@ private struct SnapshotBrowserContent: View {
     var body: some View {
         content
             .navigationTitle(title)
-            .navigationSubtitle(subtitle)
+            .navigationSubtitle(destination.name)
             .task { await browser.loadSnapshots() }
             .task(id: browser.place) { await browser.loadItems() }
             .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in

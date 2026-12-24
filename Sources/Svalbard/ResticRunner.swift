@@ -10,7 +10,7 @@ struct ResticCommand: Codable, Equatable, Sendable {
     var isBackup: Bool { name == "backup" }
 
     /// Whether it asks S3 to bring archived data back: `RetrievalTier`.
-    var retrieves: Bool { arguments.contains("s3.enable-restore=true") }
+    var retrieves: Bool { arguments.contains(RetrievalTier.enableOption) }
 
     /// `cat` spreads one JSON object over several lines, also with `--json`
     /// (seen with restic 0.20.0; unverified as a guarantee).
@@ -91,18 +91,25 @@ enum ResticOutcome: Codable, Equatable, Sendable {
         }
     }
 
-    /// What the text of a failed archive restore means, or `nil`. Seen with
+    /// What the text of a failed run on S3 means, or `nil`. Seen with
     /// restic 0.20.0 against a stand-in for S3, and unverified as a guarantee:
     /// "Access Denied" for any 403, since HEAD has no body that says more, and
     /// "400 Bad Request", which is probably an expired session:
     /// docs/research/0008-glacier-live-run/README.md#what-went-wrong-while-waiting.
     /// The rest are S3's own messages:
     /// https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html
-    init?(retrievalError text: String) {
-        func says(_ parts: String...) -> Bool { parts.contains { text.localizedCaseInsensitiveContains($0) } }
-        if says("feature flag") {
+    ///
+    /// Only the end of a line counts, since a file's name can hold the same
+    /// words before it.
+    init?(s3Error text: String) {
+        let refusal = #/.*(Access Denied|400 Bad Request|does not exist in our records|Check your key and signing method|token has expired|token included in the request is (invalid|expired))\.?/#
+        let flag = #/Fatal: .*(feature flag `s3-restore` is required|unknown feature flag "s3-restore").*/#
+        let lines = text.split(separator: "\n")
+        // Another reason, such as a full disk, must not be hidden.
+        let items = lines.filter { $0.hasPrefix("ignoring error for ") }
+        if lines.contains(where: { $0.wholeMatch(of: flag) != nil || $0.hasPrefix("unknown feature flag ") }) {
             self = .cannotRetrieve
-        } else if says("Access Denied", "400 Bad Request", "Access Key Id", "signature we calculated", "token has expired", "token included in the request is") {
+        } else if lines.contains(where: { $0.wholeMatch(of: refusal) != nil }), items.allSatisfy({ $0.wholeMatch(of: refusal) != nil }) {
             self = .s3Refused
         } else {
             return nil
@@ -241,7 +248,7 @@ struct ResticRunner: Sendable {
             }
         }
         if command.retrieves, case .failed(.exit) = outcome {
-            outcome = ResticOutcome(retrievalError: errorText) ?? outcome
+            outcome = ResticOutcome(s3Error: errorText) ?? outcome
         }
         return ResticResult(outcome: outcome, summary: summary, errors: errors, errorText: errorText)
     }
