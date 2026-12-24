@@ -471,7 +471,7 @@ struct ArchiveRestoreRunTests {
             restore = try #require(await runner.restores().first)
             #expect(restore.stateText.contains("last time Svalbard had to wait for Amazon S3, 6 packs were not ready yet") && restore.operation.restore?.retrieval?.requestedAt == start + 1 + 30 * hour)
 
-            // Nor does one that cannot reach S3.
+            // Ends it: the deadline counts from the first wait, not the last.
             try setup.script("restore", "exit 1")
             setup.advance(47 * hour)
             await runner.startDue()

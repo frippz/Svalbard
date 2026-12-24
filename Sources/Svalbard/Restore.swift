@@ -25,7 +25,7 @@ struct Restore: Codable, Equatable, Sendable {
         /// `startedAt` when the first runs could not reach S3.
         var requestedAt: Date?
         /// How many packs were not ready the last time restic had to wait.
-        /// They may be by now: restic does not say when they are.
+        /// They may be by now: `RestoreReading.packsAwaited`.
         var packsNotReady: Int?
 
         private var longestWait: TimeInterval { TimeInterval(tier.longestWaitHours) * 3600 }
