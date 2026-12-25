@@ -20,7 +20,9 @@ creates a backup set's repository with `restic init`, after saving the
 repository ID; it reads both secrets for each run. On S3 the user first chooses
 the backup set's [storage class](#s3-storage-classes). The main window creates
 backup plans, destinations and backup sets, each set's repository in a new
-folder of its own inside its destination. `BackupScheduler` adds a
+folder of its own inside its destination. It also removes a destination that no
+backup set uses, and, through `BackupScheduler`, a backup set without a waiting
+or running backup; the repository is kept. `BackupScheduler` adds a
 `restic backup` operation when a backup set's schedule says it is due, or
 when the user chooses Back Up Now, as [Scheduling](#scheduling) says, except
 watching for a destination to become reachable and notifying the user. It

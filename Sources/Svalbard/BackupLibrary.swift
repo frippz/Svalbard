@@ -8,6 +8,7 @@ import OSLog
 final class BackupLibrary {
     /// What went wrong, for an alert.
     struct Failure: Equatable {
+        var title = "Something Went Wrong"
         var message: String
         /// The fix is in Settings, such as a missing S3 access key.
         var opensSettings = false
@@ -178,6 +179,71 @@ final class BackupLibrary {
     func backupSets(of plan: BackupPlan) -> [BackupSet] { backupSets.filter { $0.planID == plan.id } }
     func isUsed(_ destination: Destination) -> Bool { backupSets.contains { $0.destinationID == destination.id } }
 
+    /// The names of the plans that back up to the destination.
+    func plans(using destination: Destination) -> [String] {
+        backupSets.filter { $0.destinationID == destination.id }
+            .map { plan($0.planID)?.name ?? "an unknown backup plan" }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Which plans use the destination, in words.
+    func usage(of destination: Destination) -> String {
+        let plans = plans(using: destination)
+        if !plans.isEmpty { return "Used by \(plans.formatted())" }
+        // Never "not used", which the file could contradict.
+        return unreadableBackupSets.isEmpty ? "Not used by any backup plan" : "May be used by a backup set that can’t be read"
+    }
+
+    /// Why the destination cannot be removed, or `nil`. A backup set without
+    /// its destination could not be backed up, browsed or restored, and
+    /// adding the same place again would not repair it.
+    func removalProblem(of destination: Destination) -> Failure? {
+        let plans = plans(using: destination)
+        if !plans.isEmpty {
+            return Failure(
+                title: "“\(destination.name)” Is in Use",
+                message: "It is used by \(plans.formatted()). To remove it, first open each plan in Backup Plans and choose Stop Backing Up Here… for this destination.")
+        }
+        let title = "“\(destination.name)” Can’t Be Removed"
+        if creating?.destination == destination.id {
+            return Failure(title: title, message: "A backup plan is being set up to back up here. Try again when that has finished.")
+        }
+        if !unreadableBackupSets.isEmpty {
+            return Failure(title: title, message: "Svalbard could not read \(unreadableBackupSets.map(\.path).formatted()), so it can’t tell whether this destination is in use. Restore the file from a backup, then open Svalbard again.")
+        }
+        return nil
+    }
+
+    /// Forgets the destination. Nothing stored there is changed.
+    func remove(_ destination: Destination) async {
+        // The files decide, not what the window last read.
+        await load()
+        if let problem = removalProblem(of: destination) {
+            failure = problem
+            return
+        }
+        do {
+            try await Self.remove(destination.id, from: destinationStore)
+        } catch {
+            failure = report("The destination “\(destination.name)” was not removed.", error)
+            return
+        }
+        logger.notice("Destination \(destination.id, privacy: .public) removed; nothing stored there was changed")
+        await load()
+    }
+
+    /// Stops the plan's backups to the destination by removing the backup
+    /// set. Its repository is kept.
+    func stopBackingUp(_ backupSet: BackupSet) async {
+        do {
+            guard let scheduler else { throw BackupScheduler.Failure.notStarted }
+            try await scheduler.remove(backupSet.id)
+        } catch {
+            failure = report("Svalbard still backs up here.", error)
+        }
+        await load()
+    }
+
     /// The destinations the plan does not back up to yet.
     func destinations(addableTo plan: BackupPlan) -> [Destination] {
         let used = Set(backupSets(of: plan).map(\.destinationID))
@@ -268,6 +334,10 @@ final class BackupLibrary {
 
     @concurrent private static func save<Item: Codable & Identifiable<UUID> & Sendable>(_ item: Item, to store: JSONFileStore<Item>) async throws {
         try store.save(item)
+    }
+
+    @concurrent private static func remove<Item: Codable & Identifiable<UUID> & Sendable>(_ id: UUID, from store: JSONFileStore<Item>) async throws {
+        try store.remove(id)
     }
 }
 

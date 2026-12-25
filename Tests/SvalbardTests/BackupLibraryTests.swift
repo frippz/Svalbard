@@ -79,6 +79,80 @@ struct BackupLibraryTests {
         #expect(library.destinations.map(\.name) == ["Backup Disk"])
     }
 
+    private func saveBackupSet(of plan: UUID, at destination: Destination) throws {
+        try BackupSetStore(folder: folder.appending(path: "sets")).save(
+            BackupSet(id: UUID(), planID: plan, destinationID: destination.id, repository: "/Users/me/Backups/x", repositoryID: "abc", storageClass: nil))
+    }
+
+    @Test func anUnusedDestinationIsRemovedAndNothingStoredThere() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stored = folder.appending(path: "stored"), file = stored.appending(path: "config")
+        try FileManager.default.createDirectory(at: stored, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: file)
+        let library = library()
+        let destination = Destination(id: UUID(), name: "Disk", kind: .folder(path: stored.path))
+        #expect(await library.save(destination))
+        #expect(library.usage(of: destination) == "Not used by any backup plan")
+        #expect(library.removalProblem(of: destination) == nil)
+
+        await library.remove(destination)
+        #expect(library.failure == nil)
+        #expect(library.destinations.isEmpty)
+        let again = self.library()
+        await again.load()
+        #expect(again.destinations.isEmpty)
+        #expect(try Data(contentsOf: file) == Data("kept".utf8))
+    }
+
+    @Test func aUsedDestinationIsNotRemovedAndSaysWhichPlansUseIt() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = library()
+        let destination = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/Users/me/Backups"))
+        let plan = BackupPlan(id: UUID(), name: "Photos", folders: [])
+        #expect(await library.save(destination))
+        #expect(await library.save(plan))
+        // Saved after the library last read the files, which still decide.
+        try saveBackupSet(of: plan.id, at: destination)
+        await library.remove(destination)
+        #expect(library.failure == library.removalProblem(of: destination))
+        #expect(library.failure?.message.contains("Photos") == true)
+        #expect(library.destinations == [destination])
+        #expect(library.usage(of: destination) == "Used by Photos")
+
+        try saveBackupSet(of: UUID(), at: destination)
+        await library.load()
+        #expect(library.plans(using: destination) == ["an unknown backup plan", "Photos"])
+    }
+
+    @Test func noDestinationIsRemovedWhileABackupSetCannotBeRead() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sets = folder.appending(path: "sets")
+        try FileManager.default.createDirectory(at: sets, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: sets.appending(path: "broken.json"))
+        let library = library()
+        let destination = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/Users/me/Backups"))
+        #expect(await library.save(destination))
+        #expect(library.usage(of: destination) != "Not used by any backup plan")
+        await library.remove(destination)
+        #expect(library.failure?.message.contains("broken.json") == true)
+        #expect(library.destinations == [destination])
+    }
+
+    @Test func aDestinationThatCannotBeRemovedIsKeptAndSaysSo() async throws {
+        let destinations = folder.appending(path: "destinations")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destinations.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let library = library()
+        let destination = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/Users/me/Backups"))
+        #expect(await library.save(destination))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: destinations.path)
+        await library.remove(destination)
+        #expect(library.failure?.message.hasPrefix("The destination “Disk” was not removed.") == true)
+        #expect(library.destinations == [destination])
+    }
+
     @Test func unreadableFilesAreReported() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let plans = folder.appending(path: "plans")

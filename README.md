@@ -12,7 +12,9 @@ access key in the Keychain and make Svalbard start at login. Backups run on
 each backup set's schedule or on demand, and count as done only once Svalbard
 has found the new snapshot in the backup set's repository. A backup set's
 snapshots can be browsed, and files and folders restored from them into a new
-folder, also from S3 Glacier Deep Archive after a wait. Technical feasibility
+folder, also from S3 Glacier Deep Archive after a wait. A plan can stop backing
+up to a destination, and an unused destination can be removed; both keep the
+backups already made. Technical feasibility
 research is tracked in the [feasibility milestone](https://github.com/frippz/Svalbard/milestone/1);
 what Svalbard is meant to become is in the [product scope](docs/scope.md).
 

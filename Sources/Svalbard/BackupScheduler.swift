@@ -53,6 +53,7 @@ actor BackupScheduler {
         case noDestination
         case noFolders
         case notSaved(reason: String)
+        case backupPending
 
         var errorDescription: String? {
             switch self {
@@ -62,6 +63,7 @@ actor BackupScheduler {
             case .noDestination: "The backup set's destination could not be found. Check Destinations, or restart Svalbard."
             case .noFolders: "The backup plan has no folders. Add a folder to the plan."
             case .notSaved(let reason): "Svalbard could not save the backup to start it: \(reason) Check that Svalbard can write to its folder in Application Support, then try again."
+            case .backupPending: "A backup of it is waiting or running. Cancel that backup, then try again once it has ended."
             }
         }
 
@@ -156,6 +158,29 @@ actor BackupScheduler {
             Self.logger.notice("Back Up Now for backup set \(id, privacy: .public)")
             try await self.add(id)
         }
+    }
+
+    /// Removes the backup set, never anything in its repository. Serially, so
+    /// no backup of it can be added between the check and the removal.
+    func remove(_ id: BackupSet.ID) async throws {
+        // As for `backUpNow`.
+        guard started else { throw Failure.notStarted }
+        try await serially { try await self.removeIdle(id) }
+    }
+
+    private func removeIdle(_ id: BackupSet.ID) async throws {
+        guard await operations.backups()[id] == nil else { throw Failure.backupPending }
+        try sets.remove(id)
+        Self.logger.notice("Backup set \(id, privacy: .public) removed; its repository is kept")
+        // What is left without the set does no harm, so it cannot fail the
+        // removal.
+        unrecorded.withLock { $0[id] = nil }
+        do { try lastBackups.remove(id) } catch CocoaError.fileNoSuchFile {} catch {
+            Self.logger.error("The last backup of the removed backup set \(id, privacy: .public) could not be removed: \(error.localizedDescription, privacy: .public)")
+        }
+        show("add \(id)", nil)
+        show("record \(id)", nil)
+        await operations.removeEndedBackups(of: id)
     }
 
     private func serially(_ work: @escaping @Sendable () async throws -> Void) async throws {

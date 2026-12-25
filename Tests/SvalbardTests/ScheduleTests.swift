@@ -254,6 +254,64 @@ private func withSetup(restic: URL? = nil, _ body: (Setup) async throws -> Void)
 }
 
 struct BackupSchedulerTests {
+    /// Only its own: another backup set's record and problem stay.
+    @Test(.timeLimit(.minutes(1)))
+    func aRemovedBackupSetIsNotBackedUpAndLeavesNoProblem() async throws {
+        try await withSetup { setup in
+            // Exit 3: some files could not be read.
+            try setup.script("echo run >>runs; exit 3")
+            let set = try setup.backupSet(.every(hours: 1)), other = try setup.backupSet(.manual, repository: "/other")
+            await setup.start()
+            try await setup.scheduler.backUpNow(other.id)
+            await setup.settle()
+            #expect(await setup.runner.all().map(\.state) == [.incomplete, .incomplete])
+
+            try await setup.scheduler.remove(set.id)
+            #expect(setup.sets.loadAll().items == [other])
+            #expect(setup.last.map(\.id) == [other.id])
+            // Also on disk, for the next launch.
+            #expect(await setup.runner.all().map(\.backupSet) == [other.id])
+            #expect(setup.operations.loadAll().items.map(\.backupSet) == [other.id])
+
+            let runs = setup.read("runs")
+            setup.clock.advance(2 * 60 * 60)
+            await setup.settle()
+            #expect(setup.read("runs") == runs)
+            await #expect(throws: BackupScheduler.Failure.self) { try await setup.scheduler.backUpNow(set.id) }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aBackupSetIsNotRemovedWhileItsBackupRuns() async throws {
+        try await withSetup { setup in
+            try setup.script("touch running; while [ ! -e go ]; do sleep 0.05; done")
+            let set = try setup.backupSet(.manual)
+            await setup.start()
+            try await setup.scheduler.backUpNow(set.id)
+            try await setup.waitFor("running")
+            await #expect(throws: BackupScheduler.Failure.self) { try await setup.scheduler.remove(set.id) }
+            #expect(setup.sets.loadAll().items == [set])
+
+            try Data().write(to: setup.folder.appending(path: "go"))
+            await setup.settle()
+            try await setup.scheduler.remove(set.id)
+            #expect(setup.sets.loadAll().items.isEmpty)
+        }
+    }
+
+    /// A restore has its own copy of what it needs.
+    @Test(.timeLimit(.minutes(1)))
+    func removingABackupSetKeepsItsRestores() async throws {
+        try await withSetup { setup in
+            let set = try setup.backupSet(.manual)
+            // Only the scheduler, so the restore stays waiting.
+            await setup.scheduler.start()
+            let id = try await setup.runner.add(ResticCommand(name: "restore"), to: "/r", backupSet: set.id)
+            try await setup.scheduler.remove(set.id)
+            #expect(await setup.runner.all().map(\.id) == [id])
+        }
+    }
+
     @Test func eachFolderOfThePlanLeavesOutItsOwn() {
         let plan = BackupPlan(id: UUID(), name: "Plan", folders: ["/", "/a*b"])
         let command = BackupScheduler.backupCommand(plan: plan, destination: Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused")), storageClass: nil)
