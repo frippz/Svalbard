@@ -314,6 +314,8 @@ struct BackupSchedulerTests {
     /// As from a window that still shows it.
     @Test func aRemovedBackupSetDoesNotComeBack() async throws {
         try await withSetup { setup in
+            // Any backup finishes.
+            try setup.script("exit 0")
             let set = try setup.backupSet(.manual)
             await setup.start()
             try await setup.scheduler.setSchedule(.every(hours: 6), of: set.id)
