@@ -299,6 +299,34 @@ struct BackupSchedulerTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func aBackupSetIsNotRemovedWhileItsBackupWaits() async throws {
+        try await withSetup { setup in
+            let set = try setup.backupSet(.manual)
+            // Only the scheduler, so the backup stays waiting.
+            await setup.scheduler.start()
+            try await setup.scheduler.backUpNow(set.id)
+            await #expect(throws: BackupScheduler.Failure.self) { try await setup.scheduler.remove(set.id) }
+            #expect(setup.sets.loadAll().items == [set])
+        }
+    }
+
+    /// As from a window that still shows it.
+    @Test func aRemovedBackupSetDoesNotComeBack() async throws {
+        try await withSetup { setup in
+            let set = try setup.backupSet(.manual)
+            await setup.start()
+            try await setup.scheduler.setSchedule(.every(hours: 6), of: set.id)
+            #expect(setup.sets.loadAll().items.map(\.schedule) == [.every(hours: 6)])
+            await setup.settle()
+            try await setup.scheduler.remove(set.id)
+            await #expect(throws: BackupScheduler.Failure.self) { try await setup.scheduler.setSchedule(.daily(hour: 1, minute: 0), of: set.id) }
+            await #expect(throws: BackupScheduler.Failure.self) { try await setup.scheduler.backUpNow(set.id) }
+            #expect(setup.sets.loadAll().items.isEmpty)
+            #expect(setup.problems.list.isEmpty)
+        }
+    }
+
     /// A restore has its own copy of what it needs.
     @Test(.timeLimit(.minutes(1)))
     func removingABackupSetKeepsItsRestores() async throws {

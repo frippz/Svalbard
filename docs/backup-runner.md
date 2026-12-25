@@ -11,7 +11,8 @@ output, reports its
 and runs them as [Shape](#shape) says; it retries a failed run after 5, 15 and
 60 minutes and then ends the operation failed, except an
 [archive restore](#restoring-from-glacier), and shows a failed or incomplete one in the menu bar. A
-backup's stays there until a later backup of its backup set finishes. It
+backup's stays there until a later backup of its backup set finishes, or the
+set is removed. It
 retries exit 11 like any failure. `BackupConfirmation` checks the repository ID
 before and after each backup, and the snapshot after it; the
 [mount checks](#vanished-mounts) are not built. `BackupSets`

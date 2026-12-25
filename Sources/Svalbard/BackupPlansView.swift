@@ -209,7 +209,7 @@ private struct BackupSetSection: View {
     @State private var isConfirmingStop = false
 
     var body: some View {
-        Section(library.destination(backupSet.destinationID)?.name ?? "Unknown destination") {
+        Section(destinationName) {
             if let activity { BackupActivityRow(activity: activity) }
             LabeledContent("Repository") {
                 Text(backupSet.repository).textSelection(.enabled).truncationMode(.middle)
@@ -257,15 +257,20 @@ private struct BackupSetSection: View {
     }
 
     private var stopTitle: String {
-        "Stop backing up “\(library.plan(backupSet.planID)?.name ?? "Unknown plan")” to “\(library.destination(backupSet.destinationID)?.name ?? "Unknown destination")”?"
+        "Stop backing up “\(library.plan(backupSet.planID)?.name ?? "Unknown plan")” to “\(destinationName)”?"
     }
 
+    private var destinationName: String { library.destination(backupSet.destinationID)?.name ?? "Unknown destination" }
+
     private var stopMessage: String {
-        let cost = backupSet.repository.hasPrefix("s3:") ? " Amazon S3 keeps charging for them." : ""
+        let isS3 = BackupSets.isS3(backupSet.repository)
+        let cost = isS3 ? " Amazon S3 keeps charging for them." : ""
+        let retrieval = library.destination(backupSet.destinationID)?.needsRetrieval(backupSet) == true
+            ? " Amazon S3 must first bring the files back from the archive." : ""
         return """
             The backups already made are kept in \(backupSet.repository).\(cost)
 
-            Svalbard can no longer browse or restore them. restic can, with this location and your encryption password.
+            Svalbard can no longer browse or restore them. restic can, with this location\(isS3 ? ", an S3 access key" : "") and your encryption password.\(retrieval)
 
             If you add the destination to this plan again, Svalbard starts over with a full backup.
             """

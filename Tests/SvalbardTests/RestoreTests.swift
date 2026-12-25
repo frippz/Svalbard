@@ -15,6 +15,29 @@ struct RestoreCommandTests {
         ]))
     }
 
+    /// Its backup set was removed, so only the folder itself can tell.
+    @Test func nothingIsRestoredIntoAKeptRepository() async throws {
+        try await withSetup { setup in
+            let kept = setup.folder.appending(path: "kept"), inner = kept.appending(path: "data/00")
+            for name in ["data/00", "index", "keys", "locks", "snapshots"] {
+                try FileManager.default.createDirectory(at: kept.appending(path: name), withIntermediateDirectories: true)
+            }
+            try Data().write(to: kept.appending(path: "config"))
+            let item = try JSONDecoder().decode(SnapshotItem.self, from: Data(#"{"name":"a","path":"/x/a","type":"file"}"#.utf8))
+            let destination = Destination(id: UUID(), name: "Disk", kind: .folder(path: "/unused"))
+            let set = BackupSet(id: UUID(), planID: UUID(), destinationID: destination.id, repository: "/r", repositoryID: "abc", storageClass: nil)
+            let runner = setup.runner()
+            for parent in [kept, inner] {
+                await #expect(throws: Restorer.Failure.self) {
+                    try await Restorer(operations: runner, sets: setup.sets).restore(
+                        [item], in: "/x", of: Snapshot(id: "abc", time: .now, paths: ["/x"]), from: set, plan: "Plan", at: destination, to: parent)
+                }
+            }
+            #expect(await runner.all().isEmpty)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: inner.path).isEmpty)
+        }
+    }
+
     /// A restore writes too: docs/backup-runner.md#s3-storage-classes.
     @Test(arguments: S3StorageClass.allCases)
     func aRestoreFromS3GetsItsBackupSetsStorageClass(_ storageClass: S3StorageClass) async throws {

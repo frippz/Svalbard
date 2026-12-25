@@ -44,8 +44,8 @@ actor BackupScheduler {
         }
     }
 
-    /// Why no backup was started. Each says what to do; the caller adds
-    /// what is at risk.
+    /// Why no backup was started, or a backup set was not changed. Each says
+    /// what to do; the caller adds what is at risk.
     enum Failure: Error, LocalizedError {
         case notStarted
         case noBackupSet
@@ -63,7 +63,7 @@ actor BackupScheduler {
             case .noDestination: "The backup set's destination could not be found. Check Destinations, or restart Svalbard."
             case .noFolders: "The backup plan has no folders. Add a folder to the plan."
             case .notSaved(let reason): "Svalbard could not save the backup to start it: \(reason) Check that Svalbard can write to its folder in Application Support, then try again."
-            case .backupPending: "A backup of it is waiting or running. Cancel that backup, then try again once it has ended."
+            case .backupPending: "A backup is waiting or running. Cancel it, then try again once it has ended."
             }
         }
 
@@ -160,6 +160,18 @@ actor BackupScheduler {
         }
     }
 
+    /// Saves the backup set's new schedule. Serially and from its file, so a
+    /// change made while the set is being removed cannot bring it back.
+    func setSchedule(_ schedule: BackupSchedule, of id: BackupSet.ID) async throws {
+        try await serially {
+            guard var set = self.sets.loadAll().items.first(where: { $0.id == id }) else { throw Failure.noBackupSet }
+            set.schedule = schedule
+            try self.sets.save(set)
+        }
+        Self.logger.notice("Backup set \(id, privacy: .public) scheduled \(String(describing: schedule), privacy: .public)")
+        await evaluate()
+    }
+
     /// Removes the backup set, never anything in its repository. Serially, so
     /// no backup of it can be added between the check and the removal.
     func remove(_ id: BackupSet.ID) async throws {
@@ -170,7 +182,8 @@ actor BackupScheduler {
 
     private func removeIdle(_ id: BackupSet.ID) async throws {
         guard await operations.backups()[id] == nil else { throw Failure.backupPending }
-        try sets.remove(id)
+        // Without its file it is gone, as asked.
+        do { try sets.remove(id) } catch CocoaError.fileNoSuchFile {}
         Self.logger.notice("Backup set \(id, privacy: .public) removed; its repository is kept")
         // What is left without the set does no harm, so it cannot fail the
         // removal.
@@ -266,6 +279,8 @@ actor BackupScheduler {
             show("add \(id)", nil)
         } catch let failure as Failure {
             Self.logger.error("No backup of backup set \(id, privacy: .public) was started: \(failure.localizedDescription, privacy: .public)")
+            // It was removed, so nothing could clear the problem.
+            if case .noBackupSet = failure { throw failure }
             show("add \(id)", MenuBarStatus.Problem(
                 title: "Backup Not Started",
                 detail: """
