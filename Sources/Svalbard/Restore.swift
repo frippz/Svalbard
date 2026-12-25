@@ -158,6 +158,15 @@ struct Restorer: Sendable {
         func parts(_ path: String) -> [String] {
             URL(filePath: path).resolvingSymlinksInPath().pathComponents.map { $0.lowercased() }
         }
+        // By what is in it, for one whose backup set was removed. restic's
+        // layout: https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/design.rst
+        var enclosing = folder.resolvingSymlinksInPath()
+        while enclosing.path != "/" {
+            if ["config", "data", "index", "keys", "snapshots"].allSatisfy({ FileManager.default.fileExists(atPath: enclosing.appending(path: $0).path) }) {
+                return true
+            }
+            enclosing.deleteLastPathComponent()
+        }
         let folder = parts(folder.path)
         return sets.loadAll().items.contains { $0.repository.hasPrefix("/") && folder.starts(with: parts($0.repository)) }
     }

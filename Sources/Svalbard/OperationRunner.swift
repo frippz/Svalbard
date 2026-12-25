@@ -122,6 +122,16 @@ actor OperationRunner {
         for operation in pendingBackups where operation.backupSet == set { cancel(operation.id) }
     }
 
+    /// Drops the ended backups of a backup set that was removed, since no
+    /// later backup can clear their problems.
+    func removeEndedBackups(of set: BackupSet.ID) {
+        for operation in operations.values where operation.command.isBackup && operation.backupSet == set && operation.state != .pending {
+            Self.logger.notice("The \(operation.state.rawValue, privacy: .public) backup \(operation.id, privacy: .public) is no longer shown, since its backup set was removed")
+            remove(operation)
+        }
+        reportProblems()
+    }
+
     /// Takes an ended restore off the list. Restored files stay.
     func removeRestore(_ id: ResticOperation.ID) throws {
         guard let operation = operations[id], operation.restore != nil, operation.state != .pending else { return }

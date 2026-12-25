@@ -11,7 +11,8 @@ output, reports its
 and runs them as [Shape](#shape) says; it retries a failed run after 5, 15 and
 60 minutes and then ends the operation failed, except an
 [archive restore](#restoring-from-glacier), and shows a failed or incomplete one in the menu bar. A
-backup's stays there until a later backup of its backup set finishes. It
+backup's stays there until a later backup of its backup set finishes, or the
+set is removed. It
 retries exit 11 like any failure. `BackupConfirmation` checks the repository ID
 before and after each backup, and the snapshot after it; the
 [mount checks](#vanished-mounts) are not built. `BackupSets`
@@ -20,7 +21,9 @@ creates a backup set's repository with `restic init`, after saving the
 repository ID; it reads both secrets for each run. On S3 the user first chooses
 the backup set's [storage class](#s3-storage-classes). The main window creates
 backup plans, destinations and backup sets, each set's repository in a new
-folder of its own inside its destination. `BackupScheduler` adds a
+folder of its own inside its destination. It also removes a destination that no
+backup set uses, and, through `BackupScheduler`, a backup set without a waiting
+or running backup; the repository is kept. `BackupScheduler` adds a
 `restic backup` operation when a backup set's schedule says it is due, or
 when the user chooses Back Up Now, as [Scheduling](#scheduling) says, except
 watching for a destination to become reachable and notifying the user. It

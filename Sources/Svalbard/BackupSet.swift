@@ -242,7 +242,7 @@ struct BackupSets: Sendable {
     /// restic's form, `s3:` with the endpoint, then the bucket and an
     /// optional path:
     /// https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/doc/030_preparing_a_new_repo.rst?plain=1#L270-L305
-    private static func isS3(_ location: String) -> Bool {
+    static func isS3(_ location: String) -> Bool {
         guard location.hasPrefix("s3:") else { return false }
         var rest = location.dropFirst(3)
         for scheme in ["https://", "http://"] where rest.hasPrefix(scheme) { rest = rest.dropFirst(scheme.count) }

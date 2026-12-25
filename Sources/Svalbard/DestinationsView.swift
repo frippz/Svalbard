@@ -5,6 +5,7 @@ struct DestinationsView: View {
     let library: BackupLibrary
     @State private var selection: Destination.ID?
     @State private var editing: Destination?
+    @State private var removing: Destination?
     @AppStorage(SettingsTab.key) private var settingsTab = SettingsTab.general
     @Environment(\.openSettings) private var openSettings
 
@@ -22,6 +23,15 @@ struct DestinationsView: View {
                     library: library, destination: destination,
                     isNew: library.destination(destination.id) == nil,
                     canMove: !library.isUsed(destination))
+            }
+            .confirmationDialog(
+                "Remove the destination “\(removing?.name ?? "")”?",
+                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                presenting: removing
+            ) { destination in
+                Button("Remove", role: .destructive) { Task { await library.remove(destination) } }
+            } message: { _ in
+                Text("Svalbard forgets this destination. Nothing stored there is deleted.")
             }
             .failureAlert(library, isActive: editing == nil)
             // Back from Settings, where the key may have changed.
@@ -56,19 +66,39 @@ struct DestinationsView: View {
             .contextMenu(forSelectionType: Destination.ID.self) { ids in
                 if let id = ids.first, ids.count == 1 {
                     Button("Edit…") { editing = library.destination(id) }
+                    Button("Remove…") { remove(id) }
                 }
             } primaryAction: { ids in
                 if let id = ids.first, ids.count == 1 { editing = library.destination(id) }
             }
+            .onDeleteCommand { if let selection { remove(selection) } }
         }
     }
 
     private func row(_ destination: Destination) -> some View {
+        HStack {
+            details(of: destination)
+            Spacer()
+            HStack {
+                Button("Edit…") { editing = destination }
+                    .accessibilityLabel("Edit \(destination.name)")
+                Button("Remove…") { remove(destination.id) }
+                    .accessibilityLabel("Remove \(destination.name)")
+            }
+            .fixedSize()
+        }
+        .padding(.vertical, 2)
+        .tag(destination.id)
+    }
+
+    private func details(of destination: Destination) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Label(destination.name, systemImage: destination.symbol)
             Text(destination.summary)
                 .foregroundStyle(.secondary)
                 .truncationMode(.middle)
+            Text(library.usage(of: destination))
+                .foregroundStyle(.secondary)
             if case .s3 = destination.kind, library.hasS3AccessKey != true {
                 HStack {
                     Label(library.s3AccessKeyProblem ?? "No Amazon S3 access key is saved.", systemImage: "exclamationmark.triangle")
@@ -77,8 +107,16 @@ struct DestinationsView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 2)
-        .tag(destination.id)
+    }
+
+    /// Asks first, or says why it cannot be removed.
+    private func remove(_ id: Destination.ID) {
+        guard let destination = library.destination(id) else { return }
+        if let problem = library.removalProblem(of: destination) {
+            library.failure = problem
+        } else {
+            removing = destination
+        }
     }
 
     private func add() {

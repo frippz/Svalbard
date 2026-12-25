@@ -8,6 +8,7 @@ import OSLog
 final class BackupLibrary {
     /// What went wrong, for an alert.
     struct Failure: Equatable {
+        var title = "Something Went Wrong"
         var message: String
         /// The fix is in Settings, such as a missing S3 access key.
         var opensSettings = false
@@ -82,17 +83,13 @@ final class BackupLibrary {
 
     /// Saves the backup set's new schedule, which then decides when it is due.
     func setSchedule(_ schedule: BackupSchedule, of backupSet: BackupSet) async {
-        var backupSet = backupSet
-        backupSet.schedule = schedule
         do {
-            try await Self.save(backupSet, to: sets.store)
+            guard let scheduler else { throw BackupScheduler.Failure.notStarted }
+            try await scheduler.setSchedule(schedule, of: backupSet.id)
         } catch {
             failure = report("The schedule was not saved.", error)
-            return
         }
-        logger.notice("Backup set \(backupSet.id, privacy: .public) scheduled \(String(describing: schedule), privacy: .public)")
         await load()
-        await scheduler?.evaluate()
     }
 
     func backUpNow(_ backupSet: BackupSet) async {
@@ -176,7 +173,83 @@ final class BackupLibrary {
     func plan(_ id: UUID) -> BackupPlan? { plans.first { $0.id == id } }
     func destination(_ id: UUID) -> Destination? { destinations.first { $0.id == id } }
     func backupSets(of plan: BackupPlan) -> [BackupSet] { backupSets.filter { $0.planID == plan.id } }
-    func isUsed(_ destination: Destination) -> Bool { backupSets.contains { $0.destinationID == destination.id } }
+    func backupSets(at destination: Destination) -> [BackupSet] { backupSets.filter { $0.destinationID == destination.id } }
+    func isUsed(_ destination: Destination) -> Bool { !backupSets(at: destination).isEmpty }
+
+    /// The names of the plans that back up to the destination.
+    func planNames(using destination: Destination) -> [String] {
+        backupSets(at: destination)
+            .map { plan($0.planID)?.name ?? "an unknown backup plan" }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Which plans use the destination, in words.
+    func usage(of destination: Destination) -> String {
+        let plans = planNames(using: destination)
+        if !plans.isEmpty { return "Used by \(plans.formatted())" }
+        // Never "not used", which the file could contradict.
+        return unreadableBackupSets.isEmpty ? "Not used by any backup plan" : "May be used by a backup set that can’t be read"
+    }
+
+    /// Why the destination cannot be removed, or `nil`. A backup set without
+    /// its destination could not be backed up, browsed or restored, and
+    /// adding the same place again would not repair it.
+    func removalProblem(of destination: Destination) -> Failure? {
+        let plans = planNames(using: destination)
+        if !plans.isEmpty {
+            let hasUnknown = backupSets(at: destination).contains { plan($0.planID) == nil }
+            return Failure(
+                title: "“\(destination.name)” Is in Use",
+                message: "It is used by \(plans.formatted()). To remove it, first open each plan in Backup Plans and choose Stop Backing Up Here… for this destination."
+                    + (hasUnknown ? " Svalbard can’t find the file of the unknown plan: restore it from a backup, then open Svalbard again." : ""))
+        }
+        let title = "“\(destination.name)” Can’t Be Removed"
+        if creating?.destination == destination.id {
+            return Failure(title: title, message: "A backup plan is being set up to back up here. Try again when that has finished.")
+        }
+        if !unreadableBackupSets.isEmpty {
+            return Failure(title: title, message: "Svalbard could not read \(unreadableBackupSets.map(\.path).formatted()), so it can’t tell whether this destination is in use. Restore the file from a backup, then open Svalbard again.")
+        }
+        return nil
+    }
+
+    /// Forgets the destination. Nothing stored there is changed.
+    func remove(_ destination: Destination) async {
+        // The files decide, not what the window last read.
+        await load()
+        if let problem = removalProblem(of: destination) {
+            failure = problem
+            return
+        }
+        // At once, so no backup set is created there meanwhile.
+        destinations.removeAll { $0.id == destination.id }
+        do {
+            try await Self.remove(destination.id, from: destinationStore)
+        } catch {
+            failure = report("The destination “\(destination.name)” was not removed.", error)
+            await load()
+            return
+        }
+        logger.notice("Destination \(destination.id, privacy: .public) removed; nothing stored there was changed")
+        await load()
+    }
+
+    /// Stops the plan's backups to the destination by removing the backup
+    /// set. Its repository is kept.
+    func stopBackingUp(_ backupSet: BackupSet) async {
+        // At once, so its controls are gone while it is removed.
+        backupSets.removeAll { $0.id == backupSet.id }
+        do {
+            guard let scheduler else { throw BackupScheduler.Failure.notStarted }
+            try await scheduler.remove(backupSet.id)
+        } catch {
+            logger.error("Backup set \(backupSet.id, privacy: .public) was not removed: \(error.localizedDescription, privacy: .public)")
+            // The scheduler's own errors already say what to do.
+            let advice = error is BackupScheduler.Failure ? "" : " Check that Svalbard can write to its folder in Application Support, then try again."
+            failure = Failure(message: "Svalbard still backs up here. \(error.localizedDescription)\(advice)")
+        }
+        await load()
+    }
 
     /// The destinations the plan does not back up to yet.
     func destinations(addableTo plan: BackupPlan) -> [Destination] {
@@ -244,6 +317,11 @@ final class BackupLibrary {
     /// every failure; this shows it.
     func createBackupSet(plan: BackupPlan, destination: Destination, storageClass: S3StorageClass?, newPassword: BackupSets.NewPassword?) async {
         guard creating == nil else { return }
+        // It can be removed while the Keychain or a sheet waits for the user.
+        guard self.destination(destination.id) != nil else {
+            failure = Failure(message: "The destination “\(destination.name)” was removed, so nothing is backed up there. Add it again in Destinations first.")
+            return
+        }
         creating = (plan.id, destination.id)
         defer { creating = nil }
         do {
@@ -268,6 +346,10 @@ final class BackupLibrary {
 
     @concurrent private static func save<Item: Codable & Identifiable<UUID> & Sendable>(_ item: Item, to store: JSONFileStore<Item>) async throws {
         try store.save(item)
+    }
+
+    @concurrent private static func remove<Item: Codable & Identifiable<UUID> & Sendable>(_ id: UUID, from store: JSONFileStore<Item>) async throws {
+        try store.remove(id)
     }
 }
 

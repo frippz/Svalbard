@@ -206,9 +206,10 @@ private struct PlanDetailView: View {
 private struct BackupSetSection: View {
     let library: BackupLibrary
     let backupSet: BackupSet
+    @State private var isConfirmingStop = false
 
     var body: some View {
-        Section(library.destination(backupSet.destinationID)?.name ?? "Unknown destination") {
+        Section(destinationName) {
             if let activity { BackupActivityRow(activity: activity) }
             LabeledContent("Repository") {
                 Text(backupSet.repository).textSelection(.enabled).truncationMode(.middle)
@@ -235,6 +236,15 @@ private struct BackupSetSection: View {
                 .disabled(library.destination(backupSet.destinationID) == nil)
                 .accessibilityIdentifier("browseSnapshots")
             HStack {
+                Button("Stop Backing Up Here…") { isConfirmingStop = true }
+                    .disabled(activity != nil)
+                    .help(activity == nil ? "" : "Cancel the backup first.")
+                    .accessibilityIdentifier("stopBackingUp")
+                    .confirmationDialog(stopTitle, isPresented: $isConfirmingStop) {
+                        Button("Stop Backing Up", role: .destructive) { Task { await library.stopBackingUp(backupSet) } }
+                    } message: {
+                        Text(stopMessage)
+                    }
                 Spacer()
                 if let activity {
                     Button("Cancel Backup") { Task { await library.cancelBackup(of: backupSet) } }
@@ -244,6 +254,26 @@ private struct BackupSetSection: View {
                 }
             }
         }
+    }
+
+    private var stopTitle: String {
+        "Stop backing up “\(library.plan(backupSet.planID)?.name ?? "Unknown plan")” to “\(destinationName)”?"
+    }
+
+    private var destinationName: String { library.destination(backupSet.destinationID)?.name ?? "Unknown destination" }
+
+    private var stopMessage: String {
+        let isS3 = BackupSets.isS3(backupSet.repository)
+        let cost = isS3 ? " Amazon S3 keeps charging for them." : ""
+        let retrieval = library.destination(backupSet.destinationID)?.needsRetrieval(backupSet) == true
+            ? " Amazon S3 must first bring the files back from the archive." : ""
+        return """
+            The backups already made are kept in \(backupSet.repository).\(cost)
+
+            Svalbard can no longer browse or restore them. restic can, with this location\(isS3 ? ", an S3 access key" : "") and your encryption password.\(retrieval)
+
+            If you add the destination to this plan again, Svalbard starts over with a full backup.
+            """
     }
 
     private var activity: BackupActivity? { library.activity(of: backupSet) }
@@ -496,7 +526,7 @@ extension View {
     /// is there.
     func failureAlert(_ library: BackupLibrary, isActive: Bool, openSettings: (() -> Void)? = nil) -> some View {
         alert(
-            "Something Went Wrong",
+            library.failure?.title ?? "",
             isPresented: Binding(get: { isActive && library.failure != nil }, set: { if !$0 { library.failure = nil } }),
             presenting: library.failure
         ) { failure in
