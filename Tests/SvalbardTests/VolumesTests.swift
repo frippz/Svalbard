@@ -70,13 +70,18 @@ private struct DiskImage {
 
     init(in folder: URL) async throws {
         file = folder.appending(path: "disk.sparseimage")
-        try await run("/usr/bin/hdiutil", "create", "-quiet", "-size", "200m", "-type", "SPARSE", "-fs", "APFS", "-volname", name, file.path)
+        try await run("/usr/bin/hdiutil", ["create", "-quiet", "-size", "200m", "-type", "SPARSE", "-fs", "APFS", "-volname", name, file.path])
     }
 
-    func connect() async throws { try await run("/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", file.path) }
-    func disconnect() async throws { try await run("/usr/sbin/diskutil", "eject", "force", mountPoint) }
+    /// Without a folder, macOS chooses the mount point as for any disk.
+    func connect(at mountPoint: String? = nil) async throws {
+        try await run("/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse"] + (mountPoint.map { ["-mountpoint", $0] } ?? []) + [file.path])
+    }
+    func disconnect(from mountPoint: String? = nil) async throws {
+        try await run("/usr/sbin/diskutil", ["eject", "force", mountPoint ?? self.mountPoint])
+    }
 
-    @concurrent private func run(_ program: String, _ arguments: String...) async throws {
+    @concurrent private func run(_ program: String, _ arguments: [String]) async throws {
         let process = Process()
         process.executableURL = URL(filePath: program)
         process.arguments = arguments
@@ -107,6 +112,20 @@ struct ExternalDiskTests {
             throw error
         }
         try await disk.disconnect()
+    }
+
+    /// The user owns such a mount point, so restic could go on writing into it.
+    @Test(.timeLimit(.minutes(1)))
+    func aDiskMountedOutsideVolumesIsRefused() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SvalbardTests-\(UUID().uuidString)")
+        let mountPoint = folder.appending(path: "mount")
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try await DiskImage(in: folder)
+        #expect(await Volumes.system.problem(ofFolder: mountPoint.path) == nil)
+        try await disk.connect(at: mountPoint.path)
+        #expect(await Volumes.system.problem(ofFolder: mountPoint.path) == .unsafeVolume)
+        try await disk.disconnect(from: mountPoint.path)
     }
 
     private func backUpDisconnectAndRestore(_ disk: DiskImage, folder: URL, source: URL, restored: URL) async throws {

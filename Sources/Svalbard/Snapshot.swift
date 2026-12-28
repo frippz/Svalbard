@@ -157,7 +157,13 @@ struct SnapshotReader: Sendable {
             messages.withLock { $0.append(message) }
         }
         try Task.checkCancellation()
-        guard result.outcome == .finished else { throw Failure.restic(result) }
+        guard result.outcome == .finished else {
+            // It may have been disconnected while restic read.
+            if let disk = volumes.disconnectedDisk(of: backupSet.repository) {
+                throw Failure.restic(ResticResult(outcome: .diskNotConnected(name: disk)))
+            }
+            throw Failure.restic(result)
+        }
         return messages.withLock { $0 }
     }
 }

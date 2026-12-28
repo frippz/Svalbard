@@ -273,8 +273,9 @@ actor OperationRunner {
             result.missing = await restore.missingItems()
             if result.outcome == .finished, !result.missing.isEmpty { result.outcome = .notRestored }
         }
-        // It may have been disconnected during the run, and then restic's own
-        // text is only about files it could not write.
+        // It may have been disconnected during the run, and then restic named
+        // only the files it could not write (seen with 0.20.0; unverified as
+        // a guarantee).
         switch result.outcome {
         case .finished, .someFilesUnreadable, .cancelled: break
         default:

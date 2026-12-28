@@ -129,8 +129,8 @@ when a backup ends. Evaluating when a destination becomes reachable is planned.
 - **Missed runs collapse into one.** A Mac that slept through six hourly
   backups makes one on wake.
 - **Svalbard does not wake the Mac.** A missed backup runs at the next wake.
-- **A destination that cannot be reached** leaves the backup due, not failed.
-  Svalbard shows how long it has been due.
+- **A destination that cannot be reached** fails the run, which is tried again
+  as any other. The user is told to connect [a disk](#external-disks).
 - **A failed run** is tried again after 5, 15 and 60 minutes, then at the next
   scheduled time. Every failure is logged and shown; the user is notified when
   the retries are used up, or at once when only they can fix it.
@@ -546,7 +546,7 @@ retried, and the user is told which disk to connect. A run that failed is
 checked again afterwards, so it says the same when the disk went during it. The
 [checks around a backup](#a-backup-run) still decide whether a backup succeeded,
 and catch another disk with the same name. A disk that macOS mounts under
-another name, because its own was taken, counts as not connected.
+another name, because its own was taken (unverified), counts as not connected.
 
 ### Network shares
 

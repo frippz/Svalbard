@@ -123,7 +123,7 @@ struct BackupSets: Sendable {
         guard !plan.folders.isEmpty else { throw BackupSetError.noFolders }
         if let problem = destination.problem { throw BackupSetError.destination(problem) }
         if case .folder(let path) = destination.kind {
-            // Also that it exists, since restic creates every missing folder
+            // A missing folder is a problem too, since restic creates every one
             // on the way
             // (https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/local/local.go#L62-L80),
             // and the user chose only the destination's.
@@ -149,6 +149,7 @@ struct BackupSets: Sendable {
             if case .initialized(let repositoryID) = message { reportedID.withLock { $0 = repositoryID } }
         }
         guard result.outcome == .finished else {
+            if let disk = volumes.disconnectedDisk(of: location) { throw BackupSetError.destination(.diskNotConnected(name: disk)) }
             let reason = result.errorText.isEmpty ? "restic ended with \(result.outcome)." : result.errorText
             throw Self.initFailure(reason: reason, at: destination)
         }

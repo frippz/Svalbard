@@ -9,7 +9,8 @@ struct Volumes: Sendable {
         var isLocal: Bool
     }
 
-    /// Reads no volume, so a share that hangs cannot hold it up.
+    /// Asks no volume, so one that hangs cannot hold it up: `MNT_NOWAIT` in
+    /// getfsstat(2).
     var mounted: @Sendable () -> [Volume]
 
     static let system = Volumes {
