@@ -6,4 +6,7 @@ PRODUCT_BUNDLE_IDENTIFIER = se.frodlund.Svalbard
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.utilities
+// macOS may ask before a scheduled backup reads or writes an external disk:
+// https://developer.apple.com/documentation/bundleresources/information-property-list/nsremovablevolumesusagedescription
+INFOPLIST_KEY_NSRemovableVolumesUsageDescription = Svalbard backs up to, and restores from, the external disks you choose.
 INFOPLIST_KEY_NSHumanReadableCopyright = Copyright © 2026 Fredrik Frodlund. MIT License.

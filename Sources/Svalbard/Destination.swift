@@ -16,13 +16,12 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
 
     /// Why the destination cannot be used, or `nil`. Checks only the text it
     /// holds, never the disk, so views can ask at every redraw;
-    /// `BackupSets.create` checks the folder itself.
+    /// `Volumes.problem(ofFolder:)` checks the folder itself.
     var problem: DestinationError? {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .noName }
         switch kind {
         case .folder(let path):
             guard path.hasPrefix("/") else { return .notAbsolute }
-            if Self.isOnVolume(path) { return .onVolume }
         case .s3(let region, let bucket, _):
             if region.wholeMatch(of: #/[a-z]{2}(-[a-z]+)+-[0-9]+/#) == nil { return .noRegion }
             if !Self.isBucketName(bucket) { return .noBucket }
@@ -80,39 +79,15 @@ struct Destination: Codable, Equatable, Sendable, Identifiable {
         guard name.wholeMatch(of: #/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/#) != nil, !name.contains("..") else { return false }
         return name.wholeMatch(of: #/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/#) == nil
     }
-
-    /// Volumes under /Volumes can vanish and leave an empty mount point that
-    /// restic writes into
-    /// (docs/research/0007-nas-lifecycle/README.md#unavailable-destination),
-    /// until #53 and #57 guard them. Case is ignored, since the startup disk
-    /// usually ignores it (unverified). A link or a mount elsewhere is caught
-    /// by `isOnStartupDisk`.
-    private static func isOnVolume(_ path: String) -> Bool {
-        let lowered = URL(filePath: path).standardizedFileURL.path.lowercased()
-        return lowered == "/volumes" || lowered.hasPrefix("/volumes/")
-    }
-
-    /// Whether the folder, after links, is on the startup disk: its system or
-    /// its data volume, which holds the home folder, and not under /Volumes,
-    /// where an unmounted volume's empty mount point is on the startup disk
-    /// too. Any other volume, however it is reached, could vanish as
-    /// `isOnVolume` says. Reads the disk.
-    static func isOnStartupDisk(_ path: String) -> Bool {
-        func volume(_ url: URL) -> URL? {
-            try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeURLKey]).volume?.standardizedFileURL
-        }
-        let resolved = URL(filePath: path).resolvingSymlinksInPath().path
-        guard !isOnVolume(resolved), let own = volume(URL(filePath: path)) else { return false }
-        let startup = [URL(filePath: "/"), FileManager.default.homeDirectoryForCurrentUser].compactMap(volume)
-        return startup.contains(own)
-    }
 }
 
 /// Why a destination cannot be used.
 enum DestinationError: Error, Equatable, LocalizedError {
     case noName
     case notAbsolute
-    case onVolume
+    /// On a network share, or on a volume that is unsafe when it vanishes.
+    case unsafeVolume
+    case diskNotConnected(name: String)
     case noRegion
     case noBucket
     case missingFolder
@@ -121,8 +96,10 @@ enum DestinationError: Error, Equatable, LocalizedError {
         switch self {
         case .noName: "Give the destination a name."
         case .notAbsolute: "Choose a folder on this Mac."
-        case .onVolume:
-            "Svalbard cannot back up to external disks or network shares yet. Choose a folder on this Mac's disk."
+        case .unsafeVolume:
+            "Svalbard can back up only to a folder on this Mac's disk or on an external disk in /Volumes. Network shares are not supported yet."
+        case .diskNotConnected(let name):
+            "\(Volumes.notConnected(name)) Connect it, then try again."
         case .noRegion: "Choose the bucket's AWS region."
         case .noBucket:
             "Enter a bucket name of 3 to 63 lowercase letters, digits, hyphens and dots that starts and ends with a letter or digit, has no two dots in a row and is not an IP address."

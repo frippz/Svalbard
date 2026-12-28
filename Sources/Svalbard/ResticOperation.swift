@@ -106,7 +106,7 @@ extension ResticOperation {
         case .someFilesUnreadable: return .end(.incomplete)
         // Another run cannot fix these.
         case .noRepository, .wrongPassword, .restoreFolderMissing, .notRestored, .otherRepository, .nothingToConfirm, .cannotRetrieve: return .end(.failed)
-        case .someSnapshotsNotRemoved, .locked, .cancelled, .notConfirmed, .s3Refused, .failed:
+        case .someSnapshotsNotRemoved, .locked, .cancelled, .notConfirmed, .s3Refused, .diskNotConnected, .failed:
             guard deadline.map({ now < $0 }) ?? (failedRuns < retryDelays.count) else { return .end(.failed) }
             return .retry(at: now.addingTimeInterval(retryDelays[min(failedRuns, retryDelays.count - 1)]))
         }
@@ -135,6 +135,7 @@ extension ResticOperation {
         case .wrongPassword: "Check the encryption password."
         case .otherRepository: "Connect the destination that holds this backup, then back up again."
         case .nothingToConfirm: "Back up again."
+        case .diskNotConnected: "Connect it, then \(command.isBackup ? "back up" : command.name == "restore" ? "restore the files" : "try") again."
         case .restoreFolderMissing: "Restore the files again to another folder."
         case .notRestored: "Browse the snapshot and restore them again."
         case .s3Refused: "\(Self.s3RefusedAdvice) Then restore the files again. \(Self.stillBilled)"
@@ -169,6 +170,7 @@ extension ResticOperation.Failure {
         case .restoreFolderMissing: text = ["The folder to restore into no longer exists."]
         case .otherRepository: text = ["The destination holds another repository than this backup's."]
         case .nothingToConfirm: text = ["An earlier version of Svalbard saved this backup, so it can't be confirmed."]
+        case .diskNotConnected(let name): text = [Volumes.notConnected(name)]
         case .s3Refused: text = [ResticOperation.s3Refused]
         case .cannotRetrieve: text = ["This Svalbard can't ask Amazon S3 to bring archived files back."]
         default: break

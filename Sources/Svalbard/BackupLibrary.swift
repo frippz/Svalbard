@@ -111,7 +111,7 @@ final class BackupLibrary {
     func activity(of backupSet: BackupSet) -> BackupActivity? { backups.active[backupSet.id] }
 
     var snapshotReader: SnapshotReader {
-        SnapshotReader(restic: sets.restic, repositories: sets.repository(at:))
+        SnapshotReader(restic: sets.restic, volumes: sets.volumes, repositories: sets.repository(at:))
     }
 
     func backupSet(_ id: UUID) -> BackupSet? { backupSets.first { $0.id == id } }
@@ -287,6 +287,14 @@ final class BackupLibrary {
         }
         if let saved = self.destination(destination.id), isUsed(saved), saved.kind != destination.kind {
             failure = Failure(message: "A backup set uses this destination, so its location cannot change.")
+            return false
+        }
+        // Only a new place, so a destination can be renamed while its disk is
+        // disconnected. Creating a backup set checks again, and then the
+        // folder must exist.
+        if case .folder(let path) = destination.kind, self.destination(destination.id)?.kind != destination.kind,
+           let problem = await sets.volumes.problem(ofFolder: path), problem != .missingFolder {
+            failure = Failure(message: problem.localizedDescription)
             return false
         }
         do {

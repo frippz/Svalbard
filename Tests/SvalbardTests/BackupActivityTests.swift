@@ -58,6 +58,8 @@ struct BackupActivityTextTests {
         #expect(text(.cancelling) == ["Backing up", nil, "Cancelling…"])
         #expect(text(retry) == ["Backup failed", nil,
             "Trying again at \(retryTime). Changes since the last complete backup are not backed up."])
+        #expect(BackupActivity.retrying(at: Date(timeIntervalSince1970: 1_800_000_000), disk: "Backup").detail()
+            == "The disk “Backup” is not connected. Connect it. " + retry.detail())
     }
 
     @Test func thePlanListSaysItInAFewWords() {

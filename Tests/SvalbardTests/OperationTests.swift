@@ -40,7 +40,7 @@ struct OperationRetryTests {
     }
 
     @Test(arguments: [
-        ResticOutcome.locked, .someSnapshotsNotRemoved, .notConfirmed, .failed(.exit(1)), .failed(.signal(SIGKILL)),
+        ResticOutcome.locked, .someSnapshotsNotRemoved, .notConfirmed, .diskNotConnected(name: "Backup"), .failed(.exit(1)), .failed(.signal(SIGKILL)),
         .failed(.notStarted(reason: "")),
         // restic exited 130, or the run was cancelled, but not by the user.
         .failed(.exit(130)), .cancelled,
@@ -181,11 +181,12 @@ struct OperationRunnerTests {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
         }
 
-        func runner(repositories: @escaping OperationRunner.Repositories = { ResticRepository(location: $0, password: "the password") }) -> OperationRunner {
+        func runner(volumes: Volumes = .system, repositories: @escaping OperationRunner.Repositories = { ResticRepository(location: $0, password: "the password") }) -> OperationRunner {
             let clock = clock, problems = problems, ended = ended
             return OperationRunner(
                 store: store,
                 restic: ResticRunner(executable: stub, gracePeriod: .seconds(5)),
+                volumes: volumes,
                 repositories: repositories,
                 now: { clock.now },
                 onProblems: problems.set,
@@ -313,6 +314,38 @@ struct OperationRunnerTests {
                 Changes since the last complete backup are not backed up.
                 The destination holds another repository than this backup's.
                 Connect the destination that holds this backup, then back up again.
+                """)
+        }
+    }
+
+    /// Disconnected before the backup, or by the time it has failed.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aBackupToADisconnectedDiskIsRetriedAndSaysWhatToConnect(startsConnected: Bool) async throws {
+        try await withSetup { setup in
+            let connected = Mutex(startsConnected), set = UUID()
+            let volumes = Volumes { connected.withLock { $0 } ? [.init(mountPoint: "/Volumes/Backup", isLocal: true)] : [] }
+            try setup.script("touch started; while [ ! -e go ]; do sleep 0.05; done; echo 'Fatal: no such file' >&2; exit 1")
+            let runner = setup.runner(volumes: volumes)
+            await runner.start()
+            try await runner.add(backup, to: "/Volumes/Backup/r", backupSet: set, confirmation: stubConfirmation)
+            if startsConnected {
+                try await setup.waitFor("started")
+                connected.withLock { $0 = false }
+                FileManager.default.createFile(atPath: setup.folder.appending(path: "go").path, contents: nil)
+            }
+            await runner.idle()
+            #expect(FileManager.default.fileExists(atPath: setup.folder.appending(path: "started").path) == startsConnected)
+            #expect(await runner.backups()[set] == .retrying(at: start + 5 * minute, disk: "Backup"))
+            for wait in [5, 15, 60] as [TimeInterval] {
+                setup.clock.advance(wait * minute)
+                await runner.startDue()
+                await runner.idle()
+            }
+            #expect(setup.ended.list.map(\.state) == [.failed])
+            #expect(setup.problems.list.first?.detail == """
+                Changes since the last complete backup are not backed up.
+                The disk “Backup” is not connected.
+                Connect it, then back up again.
                 """)
         }
     }

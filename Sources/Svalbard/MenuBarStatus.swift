@@ -59,7 +59,8 @@ extension MenuBarStatus.Backup {
                 + (progress.timeLeft.map { ["About \($0) left"] } ?? [])
         case .finishing: ["Finishing…"]
         case .cancelling: ["Cancelling…"]
-        case .retrying(let date): ["Failed, trying again at \(date.formatted(.menuBar(calendar).hour().minute()))"]
+        case .retrying(let date, let disk):
+            (disk.map { ["Connect the disk “\($0)”"] } ?? []) + ["Failed, trying again at \(date.formatted(.menuBar(calendar).hour().minute()))"]
         case nil: ["Last backup: \(lastBackup.map { $0.text(calendar: calendar) } ?? "never")", "Next backup: \(nextText(calendar))"]
         }
     }

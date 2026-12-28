@@ -61,6 +61,7 @@ struct MenuBarStatusTests {
         #expect(lines(.cancelling) == ["Cancelling…"])
         #expect(lines(.waiting) == ["Waiting for earlier work to end"])
         #expect(lines(.retrying(at: try date("2026-12-14T11:05:00Z"))) == ["Failed, trying again at 11:05"])
+        #expect(lines(.retrying(at: try date("2026-12-14T11:05:00Z"), disk: "Backup")) == ["Connect the disk “Backup”", "Failed, trying again at 11:05"])
     }
 
     @Test func onlyARunningBackupCountsAsBackingUp() {

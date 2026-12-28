@@ -12,8 +12,8 @@ enum BackupActivity: Equatable, Sendable {
     case finishing
     /// Cancelled by the user, and restic has not stopped yet.
     case cancelling
-    /// The last run failed.
-    case retrying(at: Date)
+    /// The last run failed, with the disk to connect when that is why.
+    case retrying(at: Date, disk: String? = nil)
 
     struct Progress: Equatable, Sendable {
         var bytesDone: UInt64
@@ -103,15 +103,15 @@ extension BackupActivity {
             progress.amount(locale: locale) + (progress.timeLeft.map { ", about \($0) left" } ?? "")
         case .finishing: "Finishing…"
         case .cancelling: "Cancelling…"
-        case .retrying(let date):
-            "Trying again at \(Self.time(date)). Changes since the last complete backup are not backed up."
+        case .retrying(let date, let disk):
+            (disk.map { "\(Volumes.notConnected($0)) Connect it. " } ?? "") + "Trying again at \(Self.time(date)). Changes since the last complete backup are not backed up."
         }
     }
 
     /// For a backup plan's row in the list; `nil` without an active backup.
     static func summary(of active: [BackupActivity]) -> String? {
         guard let first = active.first else { return nil }
-        let retries = active.compactMap { if case .retrying(let date) = $0 { date } else { nil } }
+        let retries = active.compactMap { if case .retrying(let date, _) = $0 { date } else { nil } }
         // When all wait for a retry, "backing up" would hide that they failed.
         guard active.count == 1 || retries.count == active.count else { return "Backing up to \(active.count) destinations" }
         return switch first {
@@ -120,7 +120,7 @@ extension BackupActivity {
         case .backingUp(let progress): "Backing up, \(progress.percentage)"
         case .finishing: "Backing up, finishing"
         case .cancelling: "Cancelling…"
-        case .retrying(let date): "Trying again at \(time(retries.min() ?? date))"
+        case .retrying(let date, _): "Trying again at \(time(retries.min() ?? date))"
         }
     }
 
