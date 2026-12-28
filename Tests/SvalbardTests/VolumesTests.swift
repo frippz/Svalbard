@@ -151,7 +151,9 @@ struct ExternalDiskTests {
             now: { clock.withLock { $0 } }, onEnded: { operation in ended.withLock { $0.append(operation.state) } })
         await runner.start()
         func backUp() async throws {
-            let command = BackupScheduler.backupCommand(plan: plan, destination: destination, storageClass: nil)
+            var command = BackupScheduler.backupCommand(plan: plan, destination: destination, storageClass: nil)
+            // Keeps restic out of the user's own cache.
+            command.arguments.insert("--no-cache", at: 0)
             try await runner.add(command, to: set.repository, backupSet: set.id, confirmation: BackupConfirmation(repositoryID: set.repositoryID, resticOptions: []))
             await runner.idle()
         }

@@ -97,7 +97,7 @@ enum DestinationError: Error, Equatable, LocalizedError {
         case .noName: "Give the destination a name."
         case .notAbsolute: "Choose a folder on this Mac."
         case .unsafeVolume:
-            "Svalbard cannot back up to a network share yet, or to a disk mounted outside /Volumes. Choose a folder on this Mac's disk or on an external disk."
+            "Svalbard can back up only to a folder on this Mac's disk or on an external disk in /Volumes. Network shares are not supported yet."
         case .diskNotConnected(let name):
             "\(Volumes.notConnected(name)) Connect it, then try again."
         case .noRegion: "Choose the bucket's AWS region."
