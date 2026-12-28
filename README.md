@@ -5,7 +5,7 @@ Backup. It is not affiliated with Arq Backup or the Svalbard Global Seed
 Vault.
 
 **Status:** early development. The main window creates backup plans, destinations
-(a folder on this Mac or an Amazon S3 bucket) and backup sets, each with its
+(a folder on this Mac or an external disk, or an Amazon S3 bucket) and backup sets, each with its
 own encrypted [restic](docs/adr/0002-restic-engine.md) repository, on S3 in a
 storage class chosen for it, and one encryption password kept in the Keychain. Settings can store an Amazon S3
 access key in the Keychain and make Svalbard start at login. Backups run on

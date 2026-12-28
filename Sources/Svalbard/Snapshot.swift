@@ -91,6 +91,7 @@ struct SnapshotReader: Sendable {
             case .restic(let result):
                 switch result.outcome {
                 case .noRepository: "The backup could not be found. Check that the destination is connected and holds this backup."
+                case .diskNotConnected(let name): "\(Volumes.notConnected(name)) No backup was changed. Connect it, then try again."
                 case .wrongPassword: "The encryption password does not open this backup. Check the encryption password."
                 case .failed where ResticOutcome(s3Error: result.errorText) == .s3Refused:
                     "\(ResticOperation.s3Refused) No backup was changed. \(ResticOperation.s3RefusedAdvice) Then try again."
@@ -103,6 +104,7 @@ struct SnapshotReader: Sendable {
     }
 
     var restic = ResticRunner()
+    var volumes = Volumes.system
     /// Reads a repository's secrets for one run.
     var repositories: OperationRunner.Repositories
     /// Tests keep restic out of the user's own cache.
@@ -140,6 +142,9 @@ struct SnapshotReader: Sendable {
     }
 
     private func read(_ name: String, _ arguments: [String], in backupSet: BackupSet, at destination: Destination) async throws -> [ResticMessage] {
+        if let disk = volumes.disconnectedDisk(of: backupSet.repository) {
+            throw Failure.restic(ResticResult(outcome: .diskNotConnected(name: disk)))
+        }
         let repository: ResticRepository
         do { repository = try await repositories(backupSet.repository) } catch {
             // Only Svalbard's own text, since a Keychain error could carry

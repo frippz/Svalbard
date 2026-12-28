@@ -14,8 +14,8 @@ and runs them as [Shape](#shape) says; it retries a failed run after 5, 15 and
 backup's stays there until a later backup of its backup set finishes, or the
 set is removed. It
 retries exit 11 like any failure. `BackupConfirmation` checks the repository ID
-before and after each backup, and the snapshot after it; the
-[mount checks](#vanished-mounts) are not built. `BackupSets`
+before and after each backup, and the snapshot after it. `Volumes` guards
+[external disks](#external-disks); the guard for network shares is not built. `BackupSets`
 creates a backup set's repository with `restic init`, after saving the
 [encryption password](#credentials), then saves the backup set with the
 repository ID; it reads both secrets for each run. On S3 the user first chooses
@@ -145,7 +145,7 @@ when a backup ends. Evaluating when a destination becomes reachable is planned.
    the marker file the [NAS
    research](research/0007-nas-lifecycle/README.md#disconnected-mount-guards)
    tested. This step comes before every restic command, not only a backup;
-   so far only a backup has it.
+   so far only a backup checks the ID.
 2. Run `restic backup --json` and keep its output. It leaves out
    `.Spotlight-V100` and `.Trashes` directly inside each of the plan's folders:
    the search index and Trash that macOS keeps at the top of a disk. macOS
@@ -518,9 +518,40 @@ and asks the user to delete it by hand once nothing else uses the repository.
 
 ## Vanished mounts
 
-This applies to every destination reached through a mount. Over SFTP a dropped
-connection fails the backup with exit 1
-([NAS run](research/0007-nas-lifecycle/README.md#nas-run)), and S3 has no mount.
+When a volume vanishes during a backup, restic can go on writing into the
+folder it was mounted on, and exit 0
+([NAS run](research/0007-nas-lifecycle/README.md#nas-run)). Over SFTP a
+dropped connection fails the backup with exit 1 (same run), and S3 has no
+mount. What protects a mounted destination depends on who owns its mount
+point.
+
+### External disks
+
+Built, in `Volumes`. **The guard is macOS's own mount point.** macOS mounts a
+disk directly in `/Volumes`, which belongs to root, and removes the mount point
+when the disk goes. restic then cannot make the folder again, and fails with
+exit 1. Seen with restic 0.20.0 on macOS 27.3, when disk images were forcibly
+disconnected during a backup (APFS unmounted, APFS ejected, ExFAT ejected; one
+run each): nothing was written to the startup disk. It is unverified as a
+guarantee, and for a disk whose cable is pulled.
+
+So Svalbard accepts a folder on the startup disk, or on a local volume mounted
+directly in `/Volumes`, and refuses every other volume. It checks when a
+destination gets its place and before it creates a repository.
+
+Before each run Svalbard looks in the list of mounted volumes for the disk that
+the repository's path names. A leftover folder or a share with that name does
+not count. When the disk is missing, restic does not start: the run failed, is
+retried, and the user is told which disk to connect. A run that failed is
+checked again afterwards, so it says the same when the disk went during it. The
+[checks around a backup](#a-backup-run) still decide whether a backup succeeded,
+and catch another disk with the same name. A disk that macOS mounts under
+another name, because its own was taken, counts as not connected.
+
+### Network shares
+
+Not built; Svalbard refuses them
+([#53](https://github.com/frippz/Svalbard/issues/53)).
 
 **The guard is a read-only mount point.** Svalbard creates a folder of its own
 for each share, removes its write permission, and mounts the share over it. If
@@ -538,10 +569,9 @@ share mounted over it normally
 Before mounting, Svalbard also checks that the folder is empty and still
 read-only. If it is not, it stops and shows what it found; it deletes nothing.
 
-Svalbard refuses a mounted destination it cannot guard this way. Shares that
-Finder mounts, and external disks, get their mount points from macOS
-(unverified); whether those are safe when the volume vanishes is unverified, so
-they need a test before Svalbard supports them.
+Shares that Finder mounts get their mount points from macOS (unverified);
+whether those are safe when the share vanishes needs a test
+([#57](https://github.com/frippz/Svalbard/issues/57)).
 
 ## Open questions
 

@@ -12,6 +12,7 @@ actor OperationRunner {
 
     private let store: OperationStore
     private let restic: ResticRunner
+    private let volumes: Volumes
     private let repositories: Repositories
     private let now: @Sendable () -> Date
     private let onProblems: @Sendable ([MenuBarStatus.Problem]) -> Void
@@ -33,6 +34,7 @@ actor OperationRunner {
     init(
         store: OperationStore,
         restic: ResticRunner = ResticRunner(),
+        volumes: Volumes = .system,
         repositories: @escaping Repositories,
         now: @escaping @Sendable () -> Date = Date.init,
         onProblems: @escaping @Sendable ([MenuBarStatus.Problem]) -> Void = { _ in },
@@ -42,6 +44,7 @@ actor OperationRunner {
     ) {
         self.store = store
         self.restic = restic
+        self.volumes = volumes
         self.repositories = repositories
         self.now = now
         self.onProblems = onProblems
@@ -223,7 +226,10 @@ actor OperationRunner {
         if runs[operation.id] != nil {
             return progress.backups.withLock { $0[operation.id] ?? BackupReading() }.activity(at: now())
         }
-        if let retry = operation.nextRun, retry > now() { return .retrying(at: retry) }
+        if let retry = operation.nextRun, retry > now() {
+            if case .diskNotConnected(let name) = operation.lastError?.outcome { return .retrying(at: retry, disk: name) }
+            return .retrying(at: retry)
+        }
         return .waiting
     }
 
@@ -237,6 +243,10 @@ actor OperationRunner {
         // Before the secrets, since a retry cannot help it.
         if operation.command.isBackup, operation.confirmation == nil {
             return ended(id, ResticResult(outcome: .nothingToConfirm))
+        }
+        // restic would find no repository, which is not retried.
+        if let disk = volumes.disconnectedDisk(of: operation.repository) {
+            return ended(id, ResticResult(outcome: .diskNotConnected(name: disk)))
         }
         do {
             let repository = try await repositories(operation.repository)
@@ -262,6 +272,16 @@ actor OperationRunner {
         if result.outcome != .cancelled, let restore = operation.restore {
             result.missing = await restore.missingItems()
             if result.outcome == .finished, !result.missing.isEmpty { result.outcome = .notRestored }
+        }
+        // It may have been disconnected during the run, and then restic's own
+        // text is only about files it could not write.
+        switch result.outcome {
+        case .finished, .someFilesUnreadable, .cancelled: break
+        default:
+            if let disk = volumes.disconnectedDisk(of: operation.repository) {
+                Self.logger.error("The repository's disk was disconnected during operation \(id, privacy: .public)")
+                result.outcome = .diskNotConnected(name: disk)
+            }
         }
         ended(id, result)
     }

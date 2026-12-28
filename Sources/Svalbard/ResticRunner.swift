@@ -56,6 +56,8 @@ enum ResticOutcome: Codable, Equatable, Sendable {
     case wrongPassword
     /// The caller cancelled the run.
     case cancelled
+    /// The repository's disk is not in `/Volumes`: `Volumes`.
+    case diskNotConnected(name: String)
     /// Svalbard's own checks of a restore, which restic does not make.
     case restoreFolderMissing
     case notRestored

@@ -45,7 +45,7 @@ enum BackupSetError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedLocation:
-            "Svalbard can back up only to a local folder or to Amazon S3. Choose another destination."
+            "Svalbard can back up only to a folder on this Mac or an external disk, or to Amazon S3. Choose another destination."
         case .destination(let problem):
             problem.errorDescription
         case .noFolders:
@@ -90,6 +90,7 @@ struct BackupSets: Sendable {
     var passwords: any EncryptionPasswordStore
     var s3AccessKeys: any S3AccessKeyStore
     var restic = ResticRunner()
+    var volumes = Volumes.system
 
     static let app = BackupSets(
         store: .app,
@@ -122,14 +123,11 @@ struct BackupSets: Sendable {
         guard !plan.folders.isEmpty else { throw BackupSetError.noFolders }
         if let problem = destination.problem { throw BackupSetError.destination(problem) }
         if case .folder(let path) = destination.kind {
-            // restic creates every missing folder on the way
+            // Also that it exists, since restic creates every missing folder
+            // on the way
             // (https://github.com/restic/restic/blob/9c88ff768f10c192dc6a87619a65a16374080e33/internal/backend/local/local.go#L62-L80),
             // and the user chose only the destination's.
-            var isFolder: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else {
-                throw BackupSetError.destination(.missingFolder)
-            }
-            guard Destination.isOnStartupDisk(path) else { throw BackupSetError.destination(.onVolume) }
+            if let problem = await volumes.problem(ofFolder: path) { throw BackupSetError.destination(problem) }
         }
         if store.loadAll().items.contains(where: { $0.planID == plan.id && $0.destinationID == destination.id }) {
             throw BackupSetError.alreadyExists

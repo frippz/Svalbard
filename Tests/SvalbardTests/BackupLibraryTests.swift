@@ -62,9 +62,22 @@ struct BackupLibraryTests {
     @Test func anUnusableDestinationIsNotSaved() async {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = library()
-        #expect(await !library.save(Destination(id: UUID(), name: "NAS", kind: .folder(path: "/Volumes/NAS"))))
-        #expect(library.failure?.message == DestinationError.onVolume.localizedDescription)
+        #expect(await !library.save(Destination(id: UUID(), name: "NAS", kind: .folder(path: "/Volumes"))))
+        #expect(library.failure?.message == DestinationError.unsafeVolume.localizedDescription)
+        #expect(await !library.save(Destination(id: UUID(), name: "Gone", kind: .folder(path: goneFolder))))
+        #expect(library.failure?.message == "The disk “\(goneDisk)” is not connected. Connect it, then try again.")
         #expect(library.destinations.isEmpty)
+    }
+
+    @Test func aDestinationCanBeRenamedWhileItsDiskIsDisconnected() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var destination = Destination(id: UUID(), name: "Disk", kind: .folder(path: goneFolder))
+        try DestinationStore(folder: folder.appending(path: "destinations")).save(destination)
+        let library = library()
+        await library.load()
+        destination.name = "Backup Disk"
+        #expect(await library.save(destination))
+        #expect(library.destinations == [destination])
     }
 
     @Test func aUsedDestinationCanBeRenamedButNotMoved() async throws {

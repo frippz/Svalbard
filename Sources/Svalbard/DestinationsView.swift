@@ -205,7 +205,7 @@ private struct DestinationEditor: View {
                 TextField("Name", text: $name)
                     .accessibilityIdentifier("destinationName")
                 Picker("Kind", selection: $kind) {
-                    Text("Folder on This Mac").tag(Kind.folder)
+                    Text("Folder").tag(Kind.folder)
                     Text("Amazon S3").tag(Kind.s3)
                 }
                 .disabled(!canMove)
@@ -284,7 +284,7 @@ private struct DestinationEditor: View {
         }
         return switch kind {
         case .folder:
-            "Each backup plan gets a new folder inside this one. External disks and network shares are not supported yet."
+            "Choose a folder on this Mac or on an external disk. Each backup plan gets a new folder inside it. Network shares are not supported yet."
         case .s3:
             "If the bucket does not exist, Svalbard creates it in this region when the first backup plan is added here; the access key saved in Settings needs permission to create it. Each backup plan gets a new folder in the bucket."
         }

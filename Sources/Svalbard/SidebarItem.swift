@@ -39,7 +39,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .backupPlans:
             "A backup plan is the folders Svalbard backs up. Add one, then choose the destinations to back it up to."
         case .destinations:
-            "A destination is where backups are stored: a folder on this Mac, or an Amazon S3 bucket. An S3 bucket also needs the access key saved in Settings."
+            "A destination is where backups are stored: a folder on this Mac or an external disk, or an Amazon S3 bucket. An S3 bucket also needs the access key saved in Settings."
         case .activity:
             "Backups, checks and anything that failed will appear here."
         case .restores:

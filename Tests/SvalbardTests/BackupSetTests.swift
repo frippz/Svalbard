@@ -235,7 +235,7 @@ struct BackupSetCreationTests {
     @Test(arguments: [
         (Destination.Kind.s3(region: "eu-north-1", bucket: "bucket", path: "svalbard"), BackupSetError.noS3AccessKey),
         (.folder(path: "relative/folder"), .destination(.notAbsolute)),
-        (.folder(path: "/Volumes/Backup"), .destination(.onVolume)),
+        (.folder(path: goneFolder), .destination(.diskNotConnected(name: goneDisk))),
         (.folder(path: "/does/not/exist"), .destination(.missingFolder)),
         (.s3(region: "", bucket: "bucket", path: ""), .destination(.noRegion)),
         (.s3(region: "eu-north-1", bucket: "", path: ""), .destination(.noBucket)),
@@ -255,7 +255,7 @@ struct BackupSetCreationTests {
             let setup = Setup(folder: folder, savedPassword: password, restic: ResticRunner(executable: folder.appending(path: "missing")))
             let link = folder.appending(path: "NAS")
             try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/Volumes")
-            await #expect(throws: BackupSetError.destination(.onVolume)) {
+            await #expect(throws: BackupSetError.destination(.unsafeVolume)) {
                 try await setup.create(at: Destination(id: UUID(), name: "NAS", kind: .folder(path: link.path)), newPassword: nil)
             }
             #expect(setup.savedSets.isEmpty)

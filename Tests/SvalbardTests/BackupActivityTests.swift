@@ -71,6 +71,8 @@ struct BackupActivityTextTests {
         #expect(BackupActivity.summary(of: [progress, .waiting]) == "Backing up to 2 destinations")
         #expect(BackupActivity.summary(of: [progress, retry]) == "Backing up to 2 destinations")
         // Nothing is backing up, so it says when the first is tried again.
+        #expect(BackupActivity.retrying(at: Date(timeIntervalSince1970: 1_800_000_000), disk: "Backup").detail()
+            == "The disk “Backup” is not connected. Connect it. " + retry.detail())
         #expect(BackupActivity.summary(of: [.retrying(at: start + 600), retry]) == "Trying again at \(retryTime)")
     }
 
